@@ -1,0 +1,18 @@
+[Unit]
+Description=RetroLabs Sprint Retrospective
+After=network.target
+
+[Service]
+Type=simple
+User=retrospectivapp
+Group=retrospectivapp
+WorkingDirectory=/opt/retrospectivapp/current
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/retrospectivapp/shared/.env
+ExecStart=/usr/bin/node server.ts
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

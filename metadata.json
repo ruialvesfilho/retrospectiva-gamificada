@@ -1,0 +1,6 @@
+{
+  "name": "RetroQuest — Gamified Sprint Retrospective",
+  "description": "Plataforma gamificada em tempo real para condução de Sprint Retrospectives de equipes de engenharia com WebSockets, RPG Boss HP, Kudos e persistência SQLite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

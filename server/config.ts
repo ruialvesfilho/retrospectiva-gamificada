@@ -1,0 +1,28 @@
+import crypto from 'node:crypto';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const fallbackJwtSecret = crypto.randomBytes(32).toString('hex');
+
+export interface AppConfig {
+  port: number;
+  allowedDomain: string;
+  devMockAuth: boolean;
+  googleClientId: string;
+  googleClientSecret: string;
+  appUrl: string;
+  jwtSecret: Uint8Array;
+}
+
+const rawSecret = process.env.JWT_SECRET?.trim() || fallbackJwtSecret;
+
+export const appConfig: AppConfig = {
+  port: Number(process.env.PORT || 3000),
+  allowedDomain: process.env.ALLOWED_DOMAIN?.trim() || 'suaempresa.com.br',
+  devMockAuth: process.env.DEV_MOCK_AUTH !== 'false',
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
+  appUrl: process.env.APP_URL?.trim() || 'http://localhost:3000',
+  jwtSecret: new TextEncoder().encode(rawSecret),
+};

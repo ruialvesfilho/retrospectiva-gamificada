@@ -1,0 +1,13 @@
+# RetroLabs deployment prerequisites
+# Target runtime: Ubuntu/Debian Linux VM
+# This Node.js application is not a Python application.
+# See deploy/README.md for the complete installation process.
+
+nodejs-22
+npm>=10
+nginx
+curl
+ca-certificates
+git
+openssl
+sqlite3

@@ -1,0 +1,129 @@
+import type { NextFunction, Request, Response } from 'express';
+import { SignJWT, jwtVerify } from 'jose';
+import { appConfig } from './config.ts';
+import { validateCorporateEmail } from '../src/shared/retroLogic.ts';
+import type { AvatarId, UserProfile } from '../src/shared/retroTypes.ts';
+import { AVATAR_OPTIONS } from '../src/shared/retroThemes.ts';
+
+export interface AuthenticatedRequest extends Request {
+  user?: UserProfile;
+}
+
+const VALID_AVATARS = new Set<string>(AVATAR_OPTIONS.map((a) => a.id));
+
+export function normalizeAvatar(avatar?: string): AvatarId {
+  if (avatar && VALID_AVATARS.has(avatar)) {
+    return avatar as AvatarId;
+  }
+  return 'terminal';
+}
+
+export async function issueSessionJwt(profile: UserProfile): Promise<string> {
+  return new SignJWT({
+    email: profile.email,
+    name: profile.name,
+    avatar: profile.avatar,
+    domain: profile.domain,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(profile.email)
+    .setIssuedAt()
+    .setExpirationTime('12h')
+    .sign(appConfig.jwtSecret);
+}
+
+export async function verifySessionJwt(token: string): Promise<UserProfile | null> {
+  try {
+    const { payload } = await jwtVerify(token, appConfig.jwtSecret);
+    if (typeof payload.email !== 'string' || typeof payload.name !== 'string') {
+      return null;
+    }
+    const validation = validateCorporateEmail(payload.email, appConfig.allowedDomain);
+    if (!validation.valid) {
+      return null;
+    }
+    return {
+      email: validation.normalizedEmail,
+      name: payload.name.trim() || validation.normalizedEmail.split('@')[0],
+      avatar: normalizeAvatar(typeof payload.avatar === 'string' ? payload.avatar : undefined),
+      domain: validation.domain,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Token JWT corporativo ausente.' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  const user = await verifySessionJwt(token);
+  if (!user) {
+    res.status(401).json({ error: 'Sessão inválida ou domínio não autorizado.' });
+    return;
+  }
+
+  req.user = user;
+  next();
+}
+
+export async function exchangeGoogleCodeForEmail(
+  code: string,
+  redirectUri: string,
+): Promise<{ email: string; name: string }> {
+  if (!appConfig.googleClientId || !appConfig.googleClientSecret) {
+    throw new Error('Credenciais Google OAuth não configuradas no servidor.');
+  }
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: appConfig.googleClientId,
+      client_secret: appConfig.googleClientSecret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    throw new Error('Falha ao validar código OAuth com o Google.');
+  }
+
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) {
+    throw new Error('Token de acesso Google ausente.');
+  }
+
+  const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+
+  if (!userInfoRes.ok) {
+    throw new Error('Falha ao obter perfil Google.');
+  }
+
+  const userInfo = (await userInfoRes.json()) as {
+    email?: string;
+    verified_email?: boolean;
+    name?: string;
+  };
+
+  if (!userInfo.email || !userInfo.verified_email) {
+    throw new Error('E-mail Google não verificado.');
+  }
+
+  return {
+    email: userInfo.email,
+    name: userInfo.name || userInfo.email.split('@')[0],
+  };
+}
