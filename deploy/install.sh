@@ -8,6 +8,7 @@ SHARED_DIR="$APP_ROOT/shared"
 DATA_DIR="$APP_ROOT/data"
 BACKUP_DIR="$APP_ROOT/backups"
 SERVICE_NAME="retrospectivapp"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Execute como root: sudo ./deploy/install.sh" >&2
@@ -16,7 +17,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y ca-certificates curl git nginx
+apt-get install -y ca-certificates curl git openssl
 
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
   if ! command -v nvm >/dev/null 2>&1; then
@@ -35,51 +36,34 @@ fi
 install -d -o "$APP_USER" -g "$APP_USER" "$APP_ROOT" "$RELEASES_DIR" "$SHARED_DIR" "$DATA_DIR" "$BACKUP_DIR"
 
 if [[ ! -f "$SHARED_DIR/.env" ]]; then
-  cat > "$SHARED_DIR/.env" <<'EOF'
+  jwt_secret="$(openssl rand -hex 32)"
+  cat > "$SHARED_DIR/.env" <<EOF
 PORT=3000
 APP_URL=http://localhost:3000
 ALLOWED_DOMAIN=suaempresa.com.br
-DEV_MOCK_AUTH=true
+DEV_MOCK_AUTH=false
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-JWT_SECRET=
+JWT_SECRET=$jwt_secret
 GEMINI_API_KEY=
 EOF
   chown "$APP_USER:$APP_USER" "$SHARED_DIR/.env"
   chmod 600 "$SHARED_DIR/.env"
 fi
 
-cat > /etc/systemd/system/${SERVICE_NAME}.service <<EOF
-[Unit]
-Description=RetroLabs Sprint Retrospective
-After=network.target
-
-[Service]
-Type=simple
-User=$APP_USER
-Group=$APP_USER
-WorkingDirectory=$APP_ROOT/current
-Environment=NODE_ENV=production
-EnvironmentFile=$SHARED_DIR/.env
-ExecStart=/usr/bin/node server.ts
-Restart=always
-RestartSec=5
-LimitNOFILE=65536
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-install -m 0644 deploy/systemd/retrospectivapp.conf /etc/nginx/conf.d/retrospectivapp.conf 2>/dev/null || true
-nginx -t
+install -m 0644 "$SCRIPT_DIR/systemd/retrospectivapp.service" \
+  "/etc/systemd/system/${SERVICE_NAME}.service"
 systemctl daemon-reload
-systemctl enable nginx "$SERVICE_NAME"
+systemctl enable "$SERVICE_NAME"
 
 cat <<'EOF'
 
 Instalação concluída.
 1. Edite /opt/retrospectivapp/shared/.env
-2. Gere uma chave JWT forte
+2. Configure ALLOWED_DOMAIN, APP_URL e as credenciais OAuth para o ambiente
 3. Execute ./deploy/deploy.sh
 4. Confira: systemctl status retrospectivapp
+
+O Nginx existente não foi alterado. Integre o proxy reverso somente depois de
+definir o domínio e revisar a configuração do site atual.
 EOF

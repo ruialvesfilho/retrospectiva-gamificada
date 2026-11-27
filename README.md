@@ -257,7 +257,7 @@ A configuração e o banco ficam separados das versões do código. Dessa forma,
 ### Scripts de operação
 
 ```bash
-# Provisiona Node.js 22, Nginx, usuário de serviço e systemd
+# Provisiona Node.js 22, usuário de serviço e systemd (preserva o Nginx existente)
 sudo ./deploy/install.sh
 
 # Faz backup, build, testes e publica uma nova release
@@ -279,7 +279,7 @@ sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrospective-AAAA.sqlite3
 Arquivos adicionais incluídos:
 
 - `deploy/systemd/retrospectivapp.service`: inicialização automática e reinício pelo systemd.
-- `deploy/nginx/retrospectivapp.conf`: proxy HTTP e suporte a WebSocket.
+- `deploy/nginx/retrospectivapp.conf`: exemplo de proxy HTTP/WebSocket; revisar e integrar ao Nginx somente após escolher o domínio.
 - `deploy/README.md`: primeira instalação, configuração HTTPS, deploy, backup, restauração e rollback.
 
 Antes do primeiro deploy, configure `/opt/retrospectivapp/shared/.env` e gere um segredo persistente:
@@ -299,4 +299,3 @@ Em produção, configure `DEV_MOCK_AUTH=false`, `ALLOWED_DOMAIN`, `APP_URL`, `JW
 - **Causa mais comum:** O front-end foi iniciado isoladamente com `vite` ou `npm run preview`, que servem apenas arquivos estáticos sem as rotas `/api/*` e WebSockets `/ws` do Express.
 - **Solução:** Inicie sempre pelo servidor unificado usando `npm run dev` (desenvolvimento) ou `npm run build && NODE_ENV=production npm start` (produção), garantindo que a porta configurada em `PORT` (`3000`) esteja acessível.
 - **Domínio corporativo:** Se `ALLOWED_DOMAIN` estiver configurado (ex.: `luizalabs.com`), utilize um e-mail desse domínio; no modo `DEV_MOCK_AUTH=true`, os perfis rápidos de teste adaptam-se automaticamente ao domínio configurado.
-

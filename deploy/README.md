@@ -27,7 +27,7 @@ cd /tmp/retrospectivapp
 sudo ./deploy/install.sh
 ```
 
-O instalador cria o usuário `retrospectivapp`, diretórios em `/opt`, o service systemd e a configuração básica do Nginx.
+O instalador cria o usuário `retrospectivapp`, diretórios em `/opt` e o service systemd. Ele não instala, reinicia nem altera o Nginx existente, para evitar impacto nos sites já publicados.
 
 Edite os parâmetros reais:
 
@@ -53,12 +53,16 @@ Gere o segredo JWT:
 openssl rand -hex 32
 ```
 
-Para HTTPS, configure o DNS apontando para a VM e instale o certificado:
+Quando definir um domínio para o RetroLabs, configure o DNS apontando para a VM e integre o proxy ao Nginx existente. O arquivo `deploy/nginx/retrospectivapp.conf` é apenas um exemplo: substitua `retro.example.com`, revise os vhosts atuais e teste com `sudo nginx -t` antes de recarregar o Nginx.
+
+Para HTTPS, instale o certificado para o domínio escolhido:
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
 sudo certbot --nginx -d retro.seudominio.com.br
 ```
+
+Não habilite um novo vhost nem altere o site atual antes de escolher o domínio e revisar a configuração do Nginx na VM.
 
 ## Primeiro deploy
 
@@ -132,6 +136,10 @@ sudo journalctl -u retrospectivapp -n 100 -f
 sudo systemctl restart nginx
 sudo systemctl restart retrospectivapp
 ```
+
+## APT ocupado por uma tarefa automática
+
+Se `apt-get` informar que outro processo mantém o lock, não remova arquivos de lock. Identifique o processo com `ps`/`fuser` e aguarde ou pare o serviço responsável de forma controlada. O timer `apt-daily.timer` pode permanecer ativo mesmo depois de parar `apt-daily.service`; isso é normal. Quando o processo terminar, valide com `sudo apt-get update` antes de repetir o instalador.
 
 ## Firewall na VM
 
