@@ -8,6 +8,7 @@ User=retrospectivapp
 Group=retrospectivapp
 WorkingDirectory=/opt/retrospectivapp/current
 Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
 EnvironmentFile=/opt/retrospectivapp/shared/.env
 ExecStart=/usr/bin/node server.ts
 Restart=always

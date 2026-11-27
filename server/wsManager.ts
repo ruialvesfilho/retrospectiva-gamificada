@@ -1,6 +1,6 @@
+import crypto from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { verifySessionJwt } from './auth.ts';
 import {
   addKudos,
   createActionItem,
@@ -34,6 +34,34 @@ interface ConnectedClient {
 }
 
 const roomClients = new Map<string, Set<ConnectedClient>>();
+const websocketTickets = new Map<
+  string,
+  { roomId: string; user: UserProfile; expiresAt: number }
+>();
+const WS_TICKET_TTL_MS = 30_000;
+
+export function issueWebSocketTicket(roomId: string, user: UserProfile): string | null {
+  if (!getRoomRow(roomId)) return null;
+
+  const now = Date.now();
+  for (const [ticket, record] of websocketTickets) {
+    if (record.expiresAt <= now) websocketTickets.delete(ticket);
+  }
+  if (websocketTickets.size >= 5000) {
+    throw new Error('Muitas conexões pendentes. Tente novamente em alguns instantes.');
+  }
+
+  const ticket = crypto.randomBytes(32).toString('base64url');
+  websocketTickets.set(ticket, { roomId, user, expiresAt: now + WS_TICKET_TTL_MS });
+  return ticket;
+}
+
+function consumeWebSocketTicket(ticket: string): { roomId: string; user: UserProfile } | null {
+  const record = websocketTickets.get(ticket);
+  websocketTickets.delete(ticket);
+  if (!record || record.expiresAt <= Date.now() || !getRoomRow(record.roomId)) return null;
+  return { roomId: record.roomId, user: record.user };
+}
 
 export function broadcastRoomSnapshot(roomId: string): void {
   const clients = roomClients.get(roomId);
@@ -78,18 +106,16 @@ export function initWebSocketServer(httpServer: HttpServer): void {
       return;
     }
 
-    const token = reqUrl.searchParams.get('token') || '';
-    const roomId = reqUrl.searchParams.get('roomId') || '';
-
-    const user = await verifySessionJwt(token);
-    if (!user || !roomId || !getRoomRow(roomId)) {
+    const ticket = reqUrl.searchParams.get('ticket') || '';
+    const ctx = consumeWebSocketTicket(ticket);
+    if (!ctx) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req, { user, roomId });
+      wss.emit('connection', ws, req, ctx);
     });
   });
 

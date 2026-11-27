@@ -279,7 +279,7 @@ sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrospective-AAAA.sqlite3
 Arquivos adicionais incluídos:
 
 - `deploy/systemd/retrospectivapp.service`: inicialização automática e reinício pelo systemd.
-- `deploy/nginx/retrospectivapp.conf`: exemplo de proxy HTTP/WebSocket; revisar e integrar ao Nginx somente após escolher o domínio.
+- `deploy/nginx/retrospectivapp.conf`: vhost de `retroapp.duckdns.org`, separado do site existente.
 - `deploy/README.md`: primeira instalação, configuração HTTPS, deploy, backup, restauração e rollback.
 
 Antes do primeiro deploy, configure `/opt/retrospectivapp/shared/.env` e gere um segredo persistente:
@@ -289,6 +289,7 @@ openssl rand -hex 32
 ```
 
 Em produção, configure `DEV_MOCK_AUTH=false`, `ALLOWED_DOMAIN`, `APP_URL`, `JWT_SECRET` e, se utilizar Google OAuth, `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
+O servidor de produção escuta apenas em `127.0.0.1`; o JWT de sessão não é transmitido na URL do WebSocket e o fluxo OAuth valida `state` de uso único. Consulte [deploy/README.md](./deploy/README.md) para publicar o hostname `retroapp.duckdns.org` através de um vhost separado no Nginx.
 
 
 ---

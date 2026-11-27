@@ -7,6 +7,7 @@ const fallbackJwtSecret = crypto.randomBytes(32).toString('hex');
 
 export interface AppConfig {
   port: number;
+  host: string;
   allowedDomain: string;
   devMockAuth: boolean;
   googleClientId: string;
@@ -19,6 +20,7 @@ const rawSecret = process.env.JWT_SECRET?.trim() || fallbackJwtSecret;
 
 export const appConfig: AppConfig = {
   port: Number(process.env.PORT || 3000),
+  host: process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0'),
   allowedDomain: process.env.ALLOWED_DOMAIN?.trim() || 'suaempresa.com.br',
   devMockAuth: process.env.DEV_MOCK_AUTH !== 'false',
   googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',

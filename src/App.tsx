@@ -58,10 +58,30 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     if (code) {
+      const state = params.get('state') || '';
+      const expectedState = window.sessionStorage.getItem('google_oauth_state');
+      window.sessionStorage.removeItem('google_oauth_state');
+      const callbackUrl = new URL(window.location.href);
+      callbackUrl.searchParams.delete('code');
+      callbackUrl.searchParams.delete('state');
+      callbackUrl.searchParams.delete('scope');
+      callbackUrl.searchParams.delete('authuser');
+      callbackUrl.searchParams.delete('prompt');
+      window.history.replaceState({}, '', `${callbackUrl.pathname}${callbackUrl.search}${callbackUrl.hash}`);
+
+      if (!state || !expectedState || state !== expectedState) {
+        pushToast('Estado OAuth inválido ou expirado. Inicie o login novamente.', 'error');
+        return;
+      }
+
       void fetch('/api/auth/google/callback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, redirectUri: `${window.location.origin}/auth/callback` }),
+        body: JSON.stringify({
+          code,
+          state,
+          redirectUri: `${window.location.origin}/auth/callback`,
+        }),
       })
         .then((r) => r.json())
         .then((data: { token?: string; user?: UserProfile; error?: string }) => {
@@ -72,7 +92,8 @@ export default function App() {
           } else if (data.error) {
             pushToast(data.error, 'error');
           }
-        });
+        })
+        .catch(() => pushToast('Não foi possível concluir a autenticação Google.', 'error'));
       return;
     }
 

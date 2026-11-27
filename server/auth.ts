@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { SignJWT, jwtVerify } from 'jose';
 import { appConfig } from './config.ts';
@@ -10,6 +11,44 @@ export interface AuthenticatedRequest extends Request {
 }
 
 const VALID_AVATARS = new Set<string>(AVATAR_OPTIONS.map((a) => a.id));
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const oauthStates = new Map<string, { redirectUri: string; expiresAt: number }>();
+
+function pruneOAuthStates(now: number): void {
+  for (const [state, record] of oauthStates) {
+    if (record.expiresAt <= now) oauthStates.delete(state);
+  }
+}
+
+export function expectedGoogleRedirectUri(): string {
+  return new URL('/auth/callback', appConfig.appUrl).toString();
+}
+
+export function issueGoogleOAuthState(redirectUri: string): string {
+  const expectedRedirectUri = expectedGoogleRedirectUri();
+  if (redirectUri !== expectedRedirectUri) {
+    throw new Error('Redirect URI OAuth não corresponde à URL configurada da aplicação.');
+  }
+
+  const now = Date.now();
+  pruneOAuthStates(now);
+  if (oauthStates.size >= 1000) {
+    throw new Error('Muitas tentativas OAuth pendentes. Tente novamente em alguns minutos.');
+  }
+
+  const state = crypto.randomBytes(32).toString('base64url');
+  oauthStates.set(state, { redirectUri, expiresAt: now + OAUTH_STATE_TTL_MS });
+  return state;
+}
+
+export function consumeGoogleOAuthState(state: string, redirectUri: string): boolean {
+  const now = Date.now();
+  pruneOAuthStates(now);
+  const record = oauthStates.get(state);
+  if (!record || record.expiresAt <= now || record.redirectUri !== redirectUri) return false;
+  oauthStates.delete(state);
+  return true;
+}
 
 export function normalizeAvatar(avatar?: string): AvatarId {
   if (avatar && VALID_AVATARS.has(avatar)) {

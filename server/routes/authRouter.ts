@@ -2,13 +2,17 @@ import { Router } from 'express';
 import { appConfig } from '../config.ts';
 import {
   type AuthenticatedRequest,
+  consumeGoogleOAuthState,
   exchangeGoogleCodeForEmail,
+  expectedGoogleRedirectUri,
+  issueGoogleOAuthState,
   issueSessionJwt,
   normalizeAvatar,
   requireAuth,
 } from '../auth.ts';
 import { validateCorporateEmail } from '../../src/shared/retroLogic.ts';
 import type { UserProfile } from '../../src/shared/retroTypes.ts';
+import { issueWebSocketTicket } from '../wsManager.ts';
 
 export const authRouter = Router();
 
@@ -57,11 +61,17 @@ authRouter.post('/mock-login', async (req, res) => {
 });
 
 authRouter.get('/google/url', (req, res) => {
-  if (!appConfig.googleClientId) {
-    res.status(400).json({ error: 'GOOGLE_CLIENT_ID não configurado.' });
+  if (!appConfig.googleClientId || !appConfig.googleClientSecret) {
+    res.status(400).json({ error: 'Credenciais GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET devem estar configuradas.' });
     return;
   }
-  const redirectUri = String(req.query.redirectUri || `${appConfig.appUrl}/auth/callback`);
+  const redirectUri = expectedGoogleRedirectUri();
+  const requestedRedirectUri = String(req.query.redirectUri || redirectUri);
+  if (requestedRedirectUri !== redirectUri) {
+    res.status(400).json({ error: 'Redirect URI OAuth inválido para este ambiente.' });
+    return;
+  }
+  const state = issueGoogleOAuthState(redirectUri);
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id', appConfig.googleClientId);
   url.searchParams.set('redirect_uri', redirectUri);
@@ -69,26 +79,38 @@ authRouter.get('/google/url', (req, res) => {
   url.searchParams.set('scope', 'openid email profile');
   url.searchParams.set('hd', appConfig.allowedDomain.split(',')[0].trim());
   url.searchParams.set('prompt', 'select_account');
-  res.json({ url: url.toString() });
+  url.searchParams.set('state', state);
+  res.json({ url: url.toString(), state });
 });
 
 authRouter.post('/google/callback', async (req, res) => {
   try {
-    const { code, redirectUri, avatar, nameOverride } = (req.body ?? {}) as {
+    const { code, state, redirectUri, avatar, nameOverride } = (req.body ?? {}) as {
       code?: string;
+      state?: string;
       redirectUri?: string;
       avatar?: string;
       nameOverride?: string;
     };
 
-    if (!code) {
-      res.status(400).json({ error: 'Código OAuth ausente.' });
+    if (!code || !state) {
+      res.status(400).json({ error: 'Código ou estado OAuth ausente.' });
+      return;
+    }
+
+    const expectedRedirectUri = expectedGoogleRedirectUri();
+    const callbackRedirectUri = redirectUri || expectedRedirectUri;
+    if (
+      callbackRedirectUri !== expectedRedirectUri ||
+      !consumeGoogleOAuthState(state, callbackRedirectUri)
+    ) {
+      res.status(400).json({ error: 'Estado OAuth inválido, expirado ou já utilizado.' });
       return;
     }
 
     const googleUser = await exchangeGoogleCodeForEmail(
       code,
-      redirectUri || `${appConfig.appUrl}/auth/callback`,
+      callbackRedirectUri,
     );
 
     const validation = validateCorporateEmail(googleUser.email, appConfig.allowedDomain);
@@ -110,6 +132,21 @@ authRouter.post('/google/callback', async (req, res) => {
     const message = err instanceof Error ? err.message : 'Falha na autenticação Google.';
     res.status(400).json({ error: message });
   }
+});
+
+authRouter.post('/ws-ticket', requireAuth, (req: AuthenticatedRequest, res) => {
+  const roomId = String(req.body?.roomId ?? '').trim();
+  if (!roomId) {
+    res.status(400).json({ error: 'Informe a sala para criar a conexão em tempo real.' });
+    return;
+  }
+
+  const ticket = issueWebSocketTicket(roomId, req.user!);
+  if (!ticket) {
+    res.status(404).json({ error: 'Sala não encontrada.' });
+    return;
+  }
+  res.json({ ticket, expiresInSeconds: 30 });
 });
 
 authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {

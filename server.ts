@@ -38,8 +38,8 @@ async function bootstrap() {
     app.use(vite.middlewares);
   }
 
-  httpServer.listen(appConfig.port, '0.0.0.0', () => {
-    console.log(`RetroLabs server listening on http://localhost:${appConfig.port}`);
+  httpServer.listen(appConfig.port, appConfig.host, () => {
+    console.log(`RetroLabs server listening on http://${appConfig.host}:${appConfig.port}`);
   });
 }
 

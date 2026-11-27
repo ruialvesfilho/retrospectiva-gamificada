@@ -53,16 +53,52 @@ Gere o segredo JWT:
 openssl rand -hex 32
 ```
 
-Quando definir um domínio para o RetroLabs, configure o DNS apontando para a VM e integre o proxy ao Nginx existente. O arquivo `deploy/nginx/retrospectivapp.conf` é apenas um exemplo: substitua `retro.example.com`, revise os vhosts atuais e teste com `sudo nginx -t` antes de recarregar o Nginx.
+Para o ambiente atual, o hostname dedicado é `retroapp.duckdns.org`. Confirme que resolve para o IP público da VM:
 
-Para HTTPS, instale o certificado para o domínio escolhido:
+```bash
+getent ahostsv4 retroapp.duckdns.org
+curl -4 https://api.ipify.org
+```
+
+Os IPs devem corresponder. Configure o Google OAuth com este URI de redirecionamento exato:
+
+```text
+https://retroapp.duckdns.org/auth/callback
+```
+
+No arquivo `/opt/retrospectivapp/shared/.env`, defina os valores reais:
+
+```env
+APP_URL=https://retroapp.duckdns.org
+ALLOWED_DOMAIN=dominio-corporativo.com
+DEV_MOCK_AUTH=false
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+```
+
+`ALLOWED_DOMAIN` é o domínio das contas de e-mail corporativas autorizadas, não `duckdns.org`. Preserve o `JWT_SECRET` persistente que o instalador gerou; nunca o publique nem o regenere durante deploy.
+
+O serviço de produção escuta somente em `127.0.0.1:3000`. Para adicionar um vhost independente ao Nginx existente:
+
+```bash
+sudo install -m 0644 deploy/nginx/retrospectivapp.conf \
+  /etc/nginx/sites-available/retroapp.duckdns.org
+sudo ln -s /etc/nginx/sites-available/retroapp.duckdns.org \
+  /etc/nginx/sites-enabled/retroapp.duckdns.org
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+Se o link já existir, não o recrie. Antes de habilitar, confira `nginx -T` e certifique-se de que nenhum vhost atual usa `retroapp.duckdns.org`. Em seguida emita o certificado sem modificar manualmente o vhost financeiro:
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d retro.seudominio.com.br
+sudo certbot --nginx -d retroapp.duckdns.org
 ```
 
-Não habilite um novo vhost nem altere o site atual antes de escolher o domínio e revisar a configuração do Nginx na VM.
+O plugin Certbot atualiza o vhost novo para HTTPS. Depois, valide `sudo nginx -t`, `sudo systemctl status retrospectivapp --no-pager` e `curl -fsS https://retroapp.duckdns.org/api/health`.
+
+Mantenha no firewall da VM e da Cloud Magalu somente as portas públicas necessárias (SSH, HTTP e HTTPS). Não abra a porta 3000.
 
 ## Primeiro deploy
 
@@ -85,7 +121,7 @@ O deploy:
 8. reinicia o service;
 9. confirma `/api/health` e restaura a versão anterior se a nova release não iniciar.
 
-Execute o deploy com `sudo`; os diretórios de releases, backups e o service pertencem ao usuário `retrospectivapp`.
+Execute o deploy com `sudo`; o script sincroniza a unidade systemd, cujo processo roda como `retrospectivapp`. Não publique a porta 3000.
 
 ## Atualização
 
@@ -161,3 +197,5 @@ sudo ufw enable
 - Preserve `/opt/retrospectivapp/data` e `/opt/retrospectivapp/shared`.
 - Faça backup antes de mudanças no schema ou restauração.
 - A porta interna `3000` não precisa ser pública; o Nginx deve receber o tráfego externo.
+- O login WebSocket usa tickets aleatórios, de uso único e expiração curta; o JWT de sessão não deve ser colocado em URLs.
+- O callback OAuth exige `state` de uso único, validado no servidor e no navegador.

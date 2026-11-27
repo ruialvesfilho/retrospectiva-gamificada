@@ -123,11 +123,12 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
     try {
       const redirectUri = `${window.location.origin}/auth/callback`;
       const res = await fetch(`/api/auth/google/url?redirectUri=${encodeURIComponent(redirectUri)}`);
-      const data = await safeParseJson<{ url?: string; error?: string }>(res);
-      if (!res.ok || !data?.url) {
+      const data = await safeParseJson<{ url?: string; state?: string; error?: string }>(res);
+      if (!res.ok || !data?.url || !data.state) {
         setError(data?.error || `Google OAuth não configurado (HTTP ${res.status}).`);
         return;
       }
+      window.sessionStorage.setItem('google_oauth_state', data.state);
       window.location.assign(data.url);
     } catch {
       setError('Não foi possível iniciar o fluxo Google OAuth.');

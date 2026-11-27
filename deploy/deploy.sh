@@ -51,6 +51,9 @@ PREVIOUS_RELEASE="$(readlink -f "$APP_ROOT/current" 2>/dev/null || true)"
 ln -sfn "$RELEASE_DIR" "$APP_ROOT/current.tmp"
 mv -Tf "$APP_ROOT/current.tmp" "$APP_ROOT/current"
 
+install -m 0644 "$SOURCE_DIR/deploy/systemd/retrospectivapp.service" \
+  /etc/systemd/system/retrospectivapp.service
+systemctl daemon-reload
 systemctl restart retrospectivapp
 
 for attempt in {1..20}; do
