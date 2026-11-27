@@ -4,8 +4,8 @@ set -Eeuo pipefail
 APP_ROOT="${APP_ROOT:-/opt/retrospectivapp}"
 TARGET="${1:-}"
 
-if [[ $EUID -eq 0 ]]; then
-  echo "Execute como $APP_USER ou outro usuário autorizado, não como root." >&2
+if [[ $EUID -ne 0 ]]; then
+  echo "Execute como root: sudo ./deploy/rollback.sh [RELEASE]" >&2
   exit 1
 fi
 
@@ -26,7 +26,16 @@ fi
 
 ln -sfn "$RELEASE_DIR" "$APP_ROOT/current.tmp"
 mv -Tf "$APP_ROOT/current.tmp" "$APP_ROOT/current"
-sudo systemctl restart retrospectivapp
+systemctl restart retrospectivapp
 
-curl -fsS "http://127.0.0.1:3000/api/health"
-echo "Rollback concluído para $TARGET"
+for attempt in {1..20}; do
+  if curl -fsS "http://127.0.0.1:3000/api/health"; then
+    echo
+    echo "Rollback concluído para $TARGET"
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "A release $TARGET foi ativada, mas a aplicação não respondeu ao health check." >&2
+exit 1

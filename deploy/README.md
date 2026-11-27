@@ -70,19 +70,22 @@ Copie o projeto para a VM ou faça o clone em `/opt/retrospectivapp/src` e execu
 
 ```bash
 cd /caminho/do/codigo
-./deploy/deploy.sh
+sudo ./deploy/deploy.sh
 ```
 
 O deploy:
 
-1. cria um backup SQLite;
+1. cria um backup SQLite, ou informa que ele será ignorado caso seja o primeiro deploy e o banco ainda não exista;
 2. cria uma release datada;
-3. executa `npm ci`;
-4. gera o build;
-5. executa lint e testes;
-6. troca o symlink `current`;
-7. reinicia o service;
-8. confirma `/api/health`.
+3. copia os arquivos sem incluir `.env`, banco local, `node_modules` ou build antigo;
+4. executa `npm ci` como o usuário de serviço;
+5. gera o build;
+6. executa lint e testes;
+7. troca o symlink `current`;
+8. reinicia o service;
+9. confirma `/api/health` e restaura a versão anterior se a nova release não iniciar.
+
+Execute o deploy com `sudo`; os diretórios de releases, backups e o service pertencem ao usuário `retrospectivapp`.
 
 ## Atualização
 
@@ -90,7 +93,7 @@ Depois de enviar os arquivos atualizados para a VM:
 
 ```bash
 cd /caminho/do/codigo
-./deploy/deploy.sh
+sudo ./deploy/deploy.sh
 ```
 
 Todo deploy gera automaticamente um backup antes da implantação.
@@ -100,13 +103,13 @@ Todo deploy gera automaticamente um backup antes da implantação.
 Volta para a penúltima release:
 
 ```bash
-./deploy/rollback.sh
+sudo ./deploy/rollback.sh
 ```
 
 Ou para uma release específica:
 
 ```bash
-./deploy/rollback.sh 20261127T090000Z
+sudo ./deploy/rollback.sh 20261127T090000Z
 ```
 
 O rollback não restaura o banco. Use restore separadamente caso uma migração ou dado precise ser revertido.
@@ -114,7 +117,7 @@ O rollback não restaura o banco. Use restore separadamente caso uma migração 
 ## Backup
 
 ```bash
-./deploy/backup.sh
+sudo ./deploy/backup.sh
 ```
 
 Os backups ficam em `/opt/retrospectivapp/backups` e são retidos por 30 dias.

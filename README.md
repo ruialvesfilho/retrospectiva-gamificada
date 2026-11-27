@@ -261,13 +261,13 @@ A configuração e o banco ficam separados das versões do código. Dessa forma,
 sudo ./deploy/install.sh
 
 # Faz backup, build, testes e publica uma nova release
-./deploy/deploy.sh
+sudo ./deploy/deploy.sh
 
 # Retorna à release anterior
-./deploy/rollback.sh
+sudo ./deploy/rollback.sh
 
 # Cria um backup consistente do SQLite
-./deploy/backup.sh
+sudo ./deploy/backup.sh
 
 # Restaura um banco salvo em backup
 sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrospective-AAAA.sqlite3

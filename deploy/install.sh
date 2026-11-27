@@ -61,7 +61,7 @@ cat <<'EOF'
 Instalação concluída.
 1. Edite /opt/retrospectivapp/shared/.env
 2. Configure ALLOWED_DOMAIN, APP_URL e as credenciais OAuth para o ambiente
-3. Execute ./deploy/deploy.sh
+3. Execute sudo ./deploy/deploy.sh
 4. Confira: systemctl status retrospectivapp
 
 O Nginx existente não foi alterado. Integre o proxy reverso somente depois de
