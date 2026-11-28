@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Banco SQLite local (gerado em runtime; nunca versionar)
+data/
+
+# Artefatos de sessão do AI Studio (imagens temporárias, não fazem parte do app)
+.aistudio/
