@@ -13,11 +13,13 @@ Aplicação web em tempo real para condução de **Sprint Retrospectives gamific
 - **Criação de Salas, Convites e Streak (Combo XP):**
   - O facilitador cria a sala após o login, escolhe o tema da missão, configura o limite de votos por participante e pode vincular uma sprint anterior para ativar o multiplicador de XP (**Streak/Combo**) caso o plano de ação anterior tenha sido concluído.
   - Compartilhamento rápido via botão **Convidar**, que gera link direto (`/?room=<id>`).
-- **4 Temas Dev-Friendly:**
+- **6 Temas Dev-Friendly:**
   1. **Deploy & Produção** (`✅ Build Passing`, `🐛 Bugs & Hotfixes`, `⚠️ Tech Debt`, `⚡ Refatoração`)
   2. **RPG / Dungeon Crawler** (`🛡️ Buffs`, `☠️ Debuffs`, `🧪 Poções & Loot`, `⚔️ Próxima Quest`)
   3. **Pit-Stop F1** (`🏎️ Volta Rápida`, `🛑 Bandeira Amarela`, `🔧 Ajuste de Telemetria`)
   4. **Clássico Ágil** (`🟢 O que foi bom`, `🟡 O que pode melhorar`, `🎯 Plano de ação`)
+  5. **Cidade Livre** (`🏁 Missões Concluídas`, `🚨 Batidas e Fugas`, `🕶️ Informantes`, `💼 Próximo Assalto`) — hook **Nível de Procura** de 1 a 5 estrelas
+  6. **Reino Cogumelo** (`🪙 Moedas Coletadas`, `🐢 Casco de Tartaruga`, `🍄 Cogumelos 1-Up`, `🟢 Cano para o Próximo Mundo`) — hook **Vidas & Cogumelos 1-Up**
 - **Fluxo Sincronizado em 6 Etapas:**
   1. **Lobby & Check-in ("Commit da Sprint"):** Termômetro de bateria (0–100%), resumo em formato `git commit -m "..."` e mural de **Kudos**.
   2. **Coleta de Percepções (Escrita Silenciosa):** Privacidade aplicada no servidor — outros participantes veem apenas placeholders até o facilitador avançar de fase.
@@ -121,7 +123,7 @@ O sistema utiliza um servidor Node.js único (`server.ts`) rodando na porta `300
 │   │   └── soundEffects.ts       # Sintetizador Web Audio (SFX 8-bit + Lo-Fi mutáveis)
 │   ├── shared/
 │   │   ├── retroTypes.ts         # Contratos TypeScript compartilhados entre front e back
-│   │   ├── retroThemes.ts        # Definição dos 4 temas, 6 etapas, avatares e kudos
+│   │   ├── retroThemes.ts        # Definição dos 6 temas, 6 etapas, avatares e kudos
 │   │   ├── retroLogic.ts         # Regras puras (validação de domínio, Boss HP, redação Etapa 2, export)
 │   │   └── retroLogic.test.ts    # Testes unitários da lógica pura
 │   └── components/
@@ -242,6 +244,44 @@ npm run build
 NODE_ENV=production npm start
 ```
 
+## Publicação (GitHub + Deploy)
+
+O fluxo de publicação é automatizado por [`script/release.sh`](./script/release.sh). Ele sincroniza este diretório de desenvolvimento com o clone do repositório GitHub, cria o commit, envia para `origin/main` e, opcionalmente, publica na VM.
+
+> **Por que existem dois diretórios?** O projeto é desenvolvido em `retrospectivapp/` e versionado a partir de `retrospectivapp_github/` (clone do repositório). O script mantém os dois em sincronia, excluindo `node_modules/`, `dist/`, `data/`, `.env*` e `.aistudio/`.
+
+```bash
+# Apenas versionar: sincroniza + commit + push (não toca em produção)
+./script/release.sh "feat: descreva a mudança"
+
+# Versionar e publicar em produção (backup + build + lint + testes + restart)
+./script/release.sh "feat: descreva a mudança" --deploy
+
+# Publicar o que já está commitado, com mensagem automática
+./script/release.sh --deploy
+
+# Simular tudo sem alterar nada
+./script/release.sh --dry-run "msg" --deploy
+```
+
+O que o script garante:
+
+- **Nunca** executa `git push --force`. Se o remoto tiver commits que você não possui, ele aborta com instrução de correção.
+- Aborta antes de qualquer escrita se os diretórios ou a chave SSH não existirem.
+- Propaga a falha de `deploy.sh` e imprime o comando de rollback.
+- Ao final, valida o health interno (`127.0.0.1:3000`) **e** o endpoint público, falhando se não retornarem HTTP 200.
+
+Configuração por variável de ambiente (sobrescreve os padrões):
+
+| Variável | Padrão |
+| :--- | :--- |
+| `GITHUB_DIR` | `../retrospectivapp_github` |
+| `BRANCH` | `main` |
+| `SSH_KEY` | `~/.ssh/pvt_key_magacloud_rui.f.filho` |
+| `SSH_HOST` | `ubuntu@201.23.15.144` |
+| `REMOTE_CLONE` | `/tmp/retrospectivapp` |
+| `PUBLIC_URL` | `https://retroapp.duckdns.org` |
+
 ## Instalação e Publicação em VM
 
 O projeto inclui scripts para instalação manual em uma máquina virtual Linux, publicação por releases e manutenção da aplicação em produção. A documentação operacional detalhada está em [deploy/README.md](./deploy/README.md).
@@ -252,7 +292,7 @@ O projeto inclui scripts para instalação manual em uma máquina virtual Linux,
 - O Nginx existente atende esse hostname e `controle-financeiro.duckdns.org` em vhosts separados.
 - O serviço `retrospectivapp` roda com systemd e escuta apenas em `127.0.0.1:3000`; externamente, o acesso passa pelo Nginx em HTTPS.
 - O health check local foi validado com HTTP 200 e SQLite em modo WAL; a aplicação foi confirmada funcionando.
-- Para futuras atualizações, faça `git pull --ff-only origin main` e execute `sudo ./deploy/deploy.sh`. Não reexecute o instalador de provisionamento.
+- Para futuras atualizações, execute `./script/release.sh "mensagem" --deploy` a partir do diretório de desenvolvimento. O script faz commit, push, `git pull` na VM e `sudo ./deploy/deploy.sh`. Não reexecute o instalador de provisionamento.
 
 ### Estrutura criada em `/opt/retrospectivapp`
 
