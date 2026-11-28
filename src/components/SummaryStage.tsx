@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileJson, FileText, Star, Trophy } from 'lucide-react';
+import { Check, Copy, Download, FileJson, FileText, Lock, Power, Star, Trophy } from 'lucide-react';
 import { generateMarkdownReport } from '../shared/retroLogic';
 import { RETRO_THEMES } from '../shared/retroThemes';
 import type { RoomSnapshot, UserProfile } from '../shared/retroTypes';
@@ -8,12 +8,22 @@ import { BossHpGaugeSvg, SummaryAnalytics, ThemeArtwork } from './ThemeVisuals';
 interface SummaryStageProps {
   snapshot: RoomSnapshot;
   currentUser: UserProfile;
+  isFacilitator: boolean;
   onSubmitRoti: (score: number, comment: string) => void;
+  onCloseRoom: () => void;
 }
 
-export function SummaryStage({ snapshot, currentUser, onSubmitRoti }: SummaryStageProps) {
+export function SummaryStage({
+  snapshot,
+  currentUser,
+  isFacilitator,
+  onSubmitRoti,
+  onCloseRoom,
+}: SummaryStageProps) {
   const { room, participants, cards, clusters, actions, kudos, roti, badges } = snapshot;
   const theme = RETRO_THEMES[room.theme];
+  const isClosed = Boolean(room.closedAt);
+  const [confirmingClose, setConfirmingClose] = useState(false);
 
   const myRoti = roti.find((r) => r.participantEmail === currentUser.email);
   const [score, setScore] = useState<number>(myRoti?.score ?? 5);
@@ -64,6 +74,16 @@ export function SummaryStage({ snapshot, currentUser, onSubmitRoti }: SummarySta
 
   return (
     <div className="space-y-6">
+      {isClosed && (
+        <div
+          data-testid="closed-room-banner"
+          className="rounded-xl border border-zinc-300 dark:border-white/15 bg-zinc-100 dark:bg-zinc-900/80 px-5 py-3.5 flex items-center gap-2.5 text-sm text-zinc-700 dark:text-zinc-200"
+        >
+          <Lock size={16} className="text-zinc-500" />
+          <span>Esta retrospectiva está encerrada. Visualização somente leitura.</span>
+        </div>
+      )}
+
       {/* Thematic Victory Banner */}
       <section className={`rounded-xl border ${theme.accentBorder} overflow-hidden bg-zinc-950`}>
         <ThemeArtwork
@@ -96,26 +116,63 @@ export function SummaryStage({ snapshot, currentUser, onSubmitRoti }: SummarySta
               </div>
             </div>
 
-            <div className="flex items-center gap-6 font-mono text-white">
-              <div>
-                <div className="text-[11px] text-zinc-300">ROTI Médio</div>
-                <div className="text-xl font-bold tabular-nums">
-                  {avgRoti} / 5.0
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex items-center gap-6 font-mono text-white">
+                <div>
+                  <div className="text-[11px] text-zinc-300">ROTI Médio</div>
+                  <div className="text-xl font-bold tabular-nums">
+                    {avgRoti} / 5.0
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-300">XP da Missão</div>
+                  <div className="text-xl font-bold tabular-nums" style={{ color: theme.barHex }}>
+                    +{room.xpEarned}
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-[11px] text-zinc-300">XP da Missão</div>
-                <div className="text-xl font-bold tabular-nums" style={{ color: theme.barHex }}>
-                  +{room.xpEarned}
-                </div>
-              </div>
+
+              {isFacilitator && !isClosed && (
+                confirmingClose ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingClose(false);
+                        onCloseRoom();
+                      }}
+                      data-testid="confirm-close-room"
+                      className="py-1.5 px-3 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white whitespace-nowrap"
+                    >
+                      Confirmar encerramento
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingClose(false)}
+                      className="py-1.5 px-3 rounded-lg text-xs font-medium border border-white/20 text-zinc-200 hover:bg-white/10 whitespace-nowrap"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingClose(true)}
+                    data-testid="close-room-button"
+                    className="py-1.5 px-3 rounded-lg text-xs font-semibold border border-rose-400/50 text-rose-200 hover:bg-rose-500/15 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Power size={13} />
+                    Encerrar Retrospectiva
+                  </button>
+                )
+              )}
             </div>
           </div>
         </ThemeArtwork>
       </section>
 
       {/* Theme-Colored SVG Analytics */}
-      <SummaryAnalytics themeId={room.theme} cards={cards} actions={actions} roti={roti} />
+      <SummaryAnalytics themeId={room.theme} cards={cards} actions={actions} roti={roti} kudos={kudos} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* ROTI + Badges */}
@@ -135,14 +192,14 @@ export function SummaryStage({ snapshot, currentUser, onSubmitRoti }: SummarySta
                 <button
                   key={n}
                   type="button"
+                  disabled={isClosed}
                   onClick={() => setScore(n)}
                   aria-label={`Nota ROTI ${n}`}
                   aria-pressed={score === n}
-                  className={`flex-1 py-2.5 rounded-lg border font-mono text-sm font-bold inline-flex items-center justify-center gap-1 transition-colors ${
-                    score === n
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                      : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
-                  }`}
+                  className={`flex-1 py-2.5 rounded-lg border font-mono text-sm font-bold inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${score === n
+                    ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                    }`}
                 >
                   <Star size={14} className={score >= n ? 'fill-amber-400 text-amber-400' : ''} />
                   <span>{n}</span>
@@ -154,17 +211,19 @@ export function SummaryStage({ snapshot, currentUser, onSubmitRoti }: SummarySta
               <input
                 type="text"
                 value={comment}
+                disabled={isClosed}
                 onChange={(e) => setComment(e.target.value)}
                 placeholder="Feedback breve sobre o formato (opcional)"
                 aria-label="Comentário ROTI"
-                className="flex-1 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+                className="flex-1 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 disabled:opacity-50"
               />
               <button
                 type="button"
+                disabled={isClosed}
                 onClick={() => onSubmitRoti(score, comment)}
-                className={`py-2 px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${theme.accentBg}`}
+                className={`py-2 px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${theme.accentBg}`}
               >
-                {myRoti ? 'Atualizar ROTI' : 'Enviar ROTI'}
+                {isClosed ? 'Encerrada' : myRoti ? 'Atualizar ROTI' : 'Enviar ROTI'}
               </button>
             </div>
           </section>

@@ -182,7 +182,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
             <div className="pt-2 border-t border-zinc-200 dark:border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
               <span>6 etapas sincronizadas</span>
               <span aria-hidden="true">·</span>
-              <span>4 temas dev-friendly</span>
+              <span>6 temas dev-friendly</span>
               <span aria-hidden="true">·</span>
               <span>Exportação Markdown</span>
             </div>
@@ -255,11 +255,10 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                             setAvatar(persona.avatar);
                             setError(null);
                           }}
-                          className={`py-2 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap truncate ${
-                            active
+                          className={`py-2 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap truncate ${active
                               ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                               : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                          }`}
+                            }`}
                         >
                           {persona.label}
                         </button>
@@ -318,11 +317,10 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                           onClick={() => setAvatar(opt.id)}
                           aria-label={`Selecionar avatar ${opt.label}`}
                           aria-pressed={selected}
-                          className={`p-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors ${
-                            selected
+                          className={`p-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors ${selected
                               ? 'border-emerald-500 bg-emerald-500/10'
                               : 'border-zinc-200 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-zinc-800/60'
-                          }`}
+                            }`}
                         >
                           <AvatarIcon avatar={opt.id} size="sm" />
                           <span className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate max-w-full">

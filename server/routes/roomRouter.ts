@@ -3,13 +3,16 @@ import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { toggleActionCompleted } from '../services/boardService.ts';
 import { buildRoomReport } from '../services/reportService.ts';
 import {
+  closeRoom,
   createRoom,
   deleteRoom,
+  ensureRoomTimerStartedOnFirstEntry,
   getRoomSnapshot,
   joinOrUpdateParticipant,
   listRooms,
+  updateAlertConfig,
 } from '../services/roomService.ts';
-import { broadcastRoomSnapshot } from '../wsManager.ts';
+import { broadcastRoomClosure, broadcastRoomSnapshot } from '../wsManager.ts';
 import type { ThemeId } from '../../src/shared/retroTypes.ts';
 
 export const roomRouter = Router();
@@ -68,8 +71,44 @@ roomRouter.get('/:roomId', (req: AuthenticatedRequest, res) => {
   }
 
   joinOrUpdateParticipant(roomId, req.user!, false);
+  const timerStarted = ensureRoomTimerStartedOnFirstEntry(roomId, req.user!.email);
   const snapshot = getRoomSnapshot(roomId, req.user!.email);
+  if (timerStarted) {
+    broadcastRoomSnapshot(roomId);
+  }
   res.json(snapshot);
+});
+
+roomRouter.post('/:roomId/close', (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = String(req.params.roomId);
+    const { closedAt } = closeRoom(roomId, req.user!.email);
+    broadcastRoomSnapshot(roomId);
+    broadcastRoomClosure(roomId, closedAt);
+    res.json({ closedAt });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao encerrar a retrospectiva.';
+    const status = /Apenas o facilitador/.test(message) ? 403 : 400;
+    res.status(status).json({ error: message });
+  }
+});
+
+roomRouter.patch('/:roomId/alert-config', (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = String(req.params.roomId);
+    const body = (req.body ?? {}) as {
+      soundEnabled?: boolean;
+      stageBudgetAlertsEnabled?: boolean;
+      thresholds?: { warningSec?: number; urgencySec?: number };
+    };
+    const alertConfig = updateAlertConfig(roomId, req.user!.email, body);
+    broadcastRoomSnapshot(roomId);
+    res.json({ alertConfig });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro ao configurar alertas.';
+    const status = /Apenas o facilitador/.test(message) ? 403 : 400;
+    res.status(status).json({ error: message });
+  }
 });
 
 roomRouter.patch('/:roomId/actions/:actionId', (req: AuthenticatedRequest, res) => {

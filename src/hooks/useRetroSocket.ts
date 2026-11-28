@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PowerUpEvent, RoomSnapshot } from '../shared/retroTypes';
+import type { RoomSnapshot, StageBudgetAlertPayload, TimerAlertPayload } from '../shared/retroTypes';
 
 export type SocketConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -8,7 +8,9 @@ interface UseRetroSocketOptions {
   token: string | null;
   onToast?: (msg: string, tone?: 'info' | 'success' | 'error') => void;
   onBossDefeated?: () => void;
-  onPowerUp?: (evt: PowerUpEvent) => void;
+  onRoomClosed?: (closedAt: string) => void;
+  onTimerAlert?: (alert: TimerAlertPayload) => void;
+  onStageBudgetAlert?: (alert: StageBudgetAlertPayload) => void;
 }
 
 export function useRetroSocket({
@@ -16,7 +18,9 @@ export function useRetroSocket({
   token,
   onToast,
   onBossDefeated,
-  onPowerUp,
+  onRoomClosed,
+  onTimerAlert,
+  onStageBudgetAlert,
 }: UseRetroSocketOptions) {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [connectionState, setConnectionState] = useState<SocketConnectionState>('disconnected');
@@ -24,8 +28,8 @@ export function useRetroSocket({
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
-  const callbacksRef = useRef({ onToast, onBossDefeated, onPowerUp });
-  callbacksRef.current = { onToast, onBossDefeated, onPowerUp };
+  const callbacksRef = useRef({ onToast, onBossDefeated, onRoomClosed, onTimerAlert, onStageBudgetAlert });
+  callbacksRef.current = { onToast, onBossDefeated, onRoomClosed, onTimerAlert, onStageBudgetAlert };
 
   const fetchInitialSnapshot = useCallback(async () => {
     if (!roomId || !token) return;
@@ -101,12 +105,17 @@ export function useRetroSocket({
             } else if (msg.type === 'kudos:added') {
               const p = msg.payload as { from: string };
               callbacksRef.current.onToast?.(`Kudos enviado por ${p.from}!`, 'success');
-            } else if (msg.type === 'powerup:triggered') {
-              const evt = msg.payload as PowerUpEvent;
-              callbacksRef.current.onPowerUp?.(evt);
-              callbacksRef.current.onToast?.(`Power-Up ativado: ${evt.name}`, 'info');
             } else if (msg.type === 'boss:defeated') {
               callbacksRef.current.onBossDefeated?.();
+            } else if (msg.type === 'room:closed') {
+              const p = msg.payload as { closedAt: string };
+              callbacksRef.current.onRoomClosed?.(p.closedAt);
+            } else if (msg.type === 'timer:alert') {
+              const p = msg.payload as TimerAlertPayload;
+              callbacksRef.current.onTimerAlert?.(p);
+            } else if (msg.type === 'stage:budget-alert') {
+              const p = msg.payload as StageBudgetAlertPayload;
+              callbacksRef.current.onStageBudgetAlert?.(p);
             } else if (msg.type === 'error') {
               const p = msg.payload as { message: string };
               callbacksRef.current.onToast?.(p.message, 'error');

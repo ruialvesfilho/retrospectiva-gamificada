@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -15,10 +15,15 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useCountdownTimer } from '../hooks/useCountdownTimer';
 import type { SocketConnectionState } from '../hooks/useRetroSocket';
-import { RETRO_THEMES } from '../shared/retroThemes';
+import { computeSessionPacing } from '../shared/retroLogic';
+import { RETRO_THEMES, STAGES } from '../shared/retroThemes';
 import type { ParticipantRecord, RoomMetadata } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
+import { PacingIndicator } from './PacingIndicator';
+import { RecoveryOptions } from './RecoveryOptions';
+import { TimerAlertBanner } from './TimerAlertBanner';
 
 interface HeaderBarProps {
   room: RoomMetadata;
@@ -33,6 +38,8 @@ interface HeaderBarProps {
   onToggleMute: () => void;
   onToggleLofi: () => void;
   onControlTimer: (action: 'start' | 'pause' | 'reset') => void;
+  onExtendSession: () => void;
+  onShortenTopic: () => void;
   onShareRoomLink: (roomId: string) => void;
   onLeaveRoom: () => void;
 }
@@ -57,22 +64,49 @@ export function HeaderBar({
   onToggleMute,
   onToggleLofi,
   onControlTimer,
+  onExtendSession,
+  onShortenTopic,
   onShareRoomLink,
   onLeaveRoom,
 }: HeaderBarProps) {
   const theme = RETRO_THEMES[room.theme];
-  const [liveSec, setLiveSec] = useState(room.timerRemainingSec);
+  const liveSec = useCountdownTimer({
+    remainingSec: room.timerRemainingSec,
+    running: room.timerRunning,
+    updatedAt: room.timerUpdatedAt,
+    alertLevel: room.timerAlertLevel,
+  });
   const [copiedLink, setCopiedLink] = useState(false);
 
-  useEffect(() => {
-    setLiveSec(room.timerRemainingSec);
-    if (!room.timerRunning) return;
+  const alertLevel = room.timerAlertLevel;
+  const timerTone =
+    alertLevel === 'finished'
+      ? 'border-rose-600/70 bg-rose-500/10 animate-alert-urgency'
+      : alertLevel === 'urgency'
+        ? 'border-rose-500/60 bg-rose-500/5 animate-alert-urgency'
+        : alertLevel === 'warning'
+          ? 'border-amber-500/60 bg-amber-500/5 animate-alert-warning'
+          : 'border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-900';
 
-    const id = window.setInterval(() => {
-      setLiveSec((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [room.timerRemainingSec, room.timerRunning, room.timerUpdatedAt]);
+  const clockTone =
+    alertLevel === 'finished' || alertLevel === 'urgency'
+      ? 'text-rose-500'
+      : alertLevel === 'warning' || liveSec < 300
+        ? 'text-amber-500'
+        : 'text-zinc-900 dark:text-zinc-100';
+
+  // Session pacing: elapsed session time vs. the cumulative stage budget.
+  const totalDurationSec = STAGES.reduce((sum, s) => sum + s.durationMin * 60, 0);
+  const sessionElapsedSec = Math.max(0, totalDurationSec - liveSec);
+  const stageElapsedSec = room.stageStartedAt
+    ? Math.max(0, Math.floor((Date.now() - room.stageStartedAt) / 1000))
+    : 0;
+  const pacing = computeSessionPacing({
+    elapsedSec: sessionElapsedSec,
+    currentStage: room.stage,
+    stageElapsedSec,
+    stages: STAGES,
+  });
 
   const connectedParticipants = participants.filter((p) => p.connected);
   const displayCount = connectedParticipants.length || participants.length;
@@ -95,7 +129,9 @@ export function HeaderBar({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-base" aria-hidden="true">{theme.emoji}</span>
-              <h1 className="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100 truncate max-w-[200px] sm:max-w-[340px]">
+              <h1
+                className={`text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100 truncate max-w-[200px] sm:max-w-[340px] ${theme.headingClass ?? ''}`}
+              >
                 {room.name}
               </h1>
               {room.streakMultiplier > 1 && (
@@ -115,6 +151,8 @@ export function HeaderBar({
               <span aria-hidden="true">·</span>
               <span>XP: {room.xpEarned}</span>
               <span aria-hidden="true">·</span>
+              <PacingIndicator pacing={pacing.pacing} deltaSec={pacing.deltaSec} />
+              <span aria-hidden="true">·</span>
               <span className={connectionState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
                 {connectionState === 'connected' ? 'WS Sincronizado' : 'Reconectando...'}
               </span>
@@ -125,20 +163,18 @@ export function HeaderBar({
         {/* Center: Execution Timer + Sprint Boss HP */}
         <div className="flex flex-wrap items-center gap-4 sm:gap-6">
           {/* Countdown */}
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-900">
+          <div className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg border ${timerTone}`}>
             <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
               Timer
             </span>
             <span
               data-testid="execution-timer"
-              className={`font-mono text-sm font-bold tabular-nums ${
-                liveSec < 300 ? 'text-rose-500' : 'text-zinc-900 dark:text-zinc-100'
-              }`}
+              className={`font-mono text-sm font-bold tabular-nums ${clockTone}`}
             >
               {formatClock(liveSec)}
             </span>
 
-            {isFacilitator && (
+            {isFacilitator && !room.closedAt && (
               <div className="flex items-center gap-1 pl-1 border-l border-zinc-200 dark:border-white/10">
                 <button
                   type="button"
@@ -176,9 +212,8 @@ export function HeaderBar({
             </div>
             <div className="h-2 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-300 bg-gradient-to-r ${
-                  room.bossDefeated ? 'from-emerald-500 to-teal-400' : theme.progressFill
-                }`}
+                className={`h-full rounded-full transition-all duration-300 bg-gradient-to-r ${room.bossDefeated ? 'from-emerald-500 to-teal-400' : theme.progressFill
+                  }`}
                 style={{ width: `${room.bossDefeated ? 100 : hpPercent}%` }}
               />
             </div>
@@ -227,11 +262,10 @@ export function HeaderBar({
             onClick={onToggleLofi}
             aria-label={lofiPlaying ? 'Pausar música Lo-Fi' : 'Tocar música Lo-Fi para escrita'}
             aria-pressed={lofiPlaying}
-            className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              lofiPlaying
-                ? `${theme.accentBorder} ${theme.accentSoftBg} ${theme.accentText}`
-                : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-            }`}
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${lofiPlaying
+              ? `${theme.accentBorder} ${theme.accentSoftBg} ${theme.accentText}`
+              : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+              }`}
           >
             <Music size={13} />
             <span className="hidden md:inline">Lo-Fi</span>
@@ -255,6 +289,22 @@ export function HeaderBar({
             {darkMode ? <Sun size={15} /> : <Moon size={15} />}
           </button>
         </div>
+      </div>
+
+      {alertLevel !== 'none' && (
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pb-3">
+          <TimerAlertBanner level={alertLevel} timer="room" remainingSec={liveSec} />
+        </div>
+      )}
+
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pb-3 empty:hidden">
+        <RecoveryOptions
+          visible={pacing.pacing === 'behind' && !room.closedAt}
+          isFacilitator={isFacilitator}
+          hasActiveTopicTimer={Boolean(room.topicTimerTitle) || room.topicTimerRunning}
+          onShortenTopic={onShortenTopic}
+          onExtendSession={onExtendSession}
+        />
       </div>
     </header>
   );

@@ -20,6 +20,16 @@ export interface ThemeConfig {
   bossSubtitle: string;
   bannerImage: string;
   bannerAlt: string;
+  /** Optional display font utility applied to headings of this theme. */
+  headingClass?: string;
+  /** Short label of the theme's exclusive mechanic, shown in the theme picker. */
+  hookTitle?: string;
+  /** One-line explanation of the theme's exclusive mechanic. */
+  hookDescription?: string;
+  /** Per-stage label overrides. Number, order and duration stay global. */
+  stageOverrides?: Partial<
+    Record<StageNumber, { shortTitle: string; title?: string }>
+  >;
   accentText: string;
   accentBg: string;
   accentSoftBg: string;
@@ -262,6 +272,179 @@ export const RETRO_THEMES: Record<ThemeId, ThemeConfig> = {
       },
     ],
   },
+  cidade_livre: {
+    id: 'cidade_livre',
+    name: 'Cidade Livre',
+    tagline: 'Nível de Procura por dívida técnica & fuga limpa',
+    emoji: '🚗',
+    bossName: 'Chefe da Máfia do Escopo',
+    bossSubtitle: 'Controla o centro da cidade e cobra pedágio em toda entrega',
+    bannerImage: '/src/assets/images/theme_cidade_livre_1795895725134.jpg',
+    bannerAlt:
+      'Metrópole costeira ao entardecer em roxo-noite, neon amarelo e laranja com cupê esportivo no mirante',
+    headingClass: 'font-condensed tracking-wide',
+    hookTitle: 'Nível de Procura (1⭐ a 5⭐)',
+    hookDescription:
+      'Sobe a cada bloqueio em Batidas e Fugas e esfria quando ações concretas são fechadas.',
+    stageOverrides: {
+      1: {
+        shortTitle: 'Esconderijo',
+        title: 'Esconderijo — Check-in da Equipe',
+      },
+      2: {
+        shortTitle: 'Reconhecimento',
+        title: 'Reconhecimento — Escrita Silenciosa',
+      },
+      3: {
+        shortTitle: 'Montagem do Grupo',
+        title: 'Montagem do Grupo — Agrupamento',
+      },
+      4: {
+        shortTitle: 'Escolha do Alvo',
+        title: 'Escolha do Alvo — Votação Anônima',
+      },
+      5: { shortTitle: 'O Assalto', title: 'O Assalto — Plano de Ação' },
+      6: { shortTitle: 'Fuga Limpa', title: 'Fuga Limpa — Resumo & Veredito' },
+    },
+    accentText: 'text-amber-600 dark:text-amber-400',
+    accentBg: 'bg-amber-500 hover:bg-amber-400 text-zinc-950',
+    accentSoftBg: 'bg-purple-500/15',
+    accentBorder: 'border-amber-500/45',
+    accentRing: 'focus-visible:ring-amber-400 focus:ring-amber-400',
+    progressFill: 'from-purple-600 via-amber-400 to-orange-500',
+    canvasTint: 'from-purple-900/[0.16] via-amber-500/[0.05] to-transparent',
+    headerBorder: 'border-amber-500/25',
+    barHex: '#f59e0b',
+    secondaryHex: '#a855f7',
+    columns: [
+      {
+        id: 'missions_done',
+        title: 'Missões Concluídas',
+        subtitle: 'Entregas que rodaram sem perseguição',
+        emoji: '🏁',
+        accentBorder: 'border-amber-400/35',
+        accentText: 'text-amber-600 dark:text-amber-400',
+        accentBg: 'bg-amber-500/10',
+        barHex: '#f59e0b',
+      },
+      {
+        id: 'crashes_escapes',
+        title: 'Batidas e Fugas',
+        subtitle: 'Bloqueios e dívidas que aumentam estrelas de procura',
+        emoji: '🚨',
+        accentBorder: 'border-orange-500/35',
+        accentText: 'text-orange-600 dark:text-orange-400',
+        accentBg: 'bg-orange-500/10',
+        barHex: '#f97316',
+      },
+      {
+        id: 'informants',
+        title: 'Informantes',
+        subtitle: 'Sinais precoces e aprendizados da rua',
+        emoji: '🕶️',
+        accentBorder: 'border-purple-500/35',
+        accentText: 'text-purple-600 dark:text-purple-400',
+        accentBg: 'bg-purple-500/10',
+        barHex: '#a855f7',
+      },
+      {
+        id: 'next_heist',
+        title: 'Próximo Assalto',
+        subtitle: 'Jogadas e melhorias para a próxima sprint',
+        emoji: '💼',
+        accentBorder: 'border-yellow-500/35',
+        accentText: 'text-yellow-600 dark:text-yellow-300',
+        accentBg: 'bg-yellow-500/10',
+        barHex: '#eab308',
+      },
+    ],
+  },
+  reino_cogumelo: {
+    id: 'reino_cogumelo',
+    name: 'Reino Cogumelo',
+    tagline: 'Tom leve, vidas do time e 1-Ups com Kudos',
+    emoji: '🍄',
+    bossName: 'Bowser do Retrabalho',
+    bossSubtitle: 'Sequestra a sprint no castelo e solta Bob-ombs de escopo',
+    bannerImage: '/src/assets/images/theme_reino_cogumelo_1795895725510.jpg',
+    bannerAlt:
+      'Reino ensolarado de céu azul com blocos de tijolo, moedas douradas, canos verdes e castelo ao fundo',
+    hookTitle: 'Vidas & Cogumelos 1-Up',
+    hookDescription:
+      'Começa com 3 vidas; cada Casco de Tartaruga custa 1 vida e cada Kudo recebido gera +1-Up.',
+    stageOverrides: {
+      1: {
+        shortTitle: 'Mundo 1-1',
+        title: 'Mundo 1-1 — Check-in & Kudos 1-Up',
+      },
+      2: {
+        shortTitle: 'Fase de Coleta',
+        title: 'Fase de Coleta — Escrita Silenciosa',
+      },
+      3: { shortTitle: 'Blocos "?"', title: 'Blocos "?" — Agrupamento' },
+      4: {
+        shortTitle: 'Batalha contra o Chefe',
+        title: 'Batalha contra o Chefe — Votação',
+      },
+      5: { shortTitle: 'Castelo', title: 'Castelo — Plano de Ação' },
+      6: {
+        shortTitle: 'Bandeira Final',
+        title: 'Bandeira Final — Resumo da Fase',
+      },
+    },
+    accentText: 'text-sky-600 dark:text-sky-400',
+    accentBg: 'bg-sky-600 hover:bg-sky-500 text-white',
+    accentSoftBg: 'bg-sky-500/15',
+    accentBorder: 'border-sky-500/45',
+    accentRing: 'focus-visible:ring-sky-500 focus:ring-sky-500',
+    progressFill: 'from-sky-500 via-amber-400 to-red-500',
+    canvasTint: 'from-sky-500/[0.11] via-amber-400/[0.04] to-transparent',
+    headerBorder: 'border-sky-500/25',
+    barHex: '#0284c7',
+    secondaryHex: '#dc2626',
+    columns: [
+      {
+        id: 'coins_collected',
+        title: 'Moedas Coletadas',
+        subtitle: 'O que gerou valor real para o time',
+        emoji: '🪙',
+        accentBorder: 'border-amber-400/40',
+        accentText: 'text-amber-600 dark:text-amber-400',
+        accentBg: 'bg-amber-400/12',
+        barHex: '#eab308',
+      },
+      {
+        id: 'koopa_shell',
+        title: 'Casco de Tartaruga',
+        subtitle: 'Impedimentos que nos acertaram de surpresa (-1 vida)',
+        emoji: '🐢',
+        accentBorder: 'border-red-500/40',
+        accentText: 'text-red-600 dark:text-red-400',
+        accentBg: 'bg-red-500/10',
+        barHex: '#dc2626',
+      },
+      {
+        id: 'one_up_shrooms',
+        title: 'Cogumelos 1-Up',
+        subtitle: 'Aprendizados que nos fizeram crescer',
+        emoji: '🍄',
+        accentBorder: 'border-emerald-500/35',
+        accentText: 'text-emerald-600 dark:text-emerald-400',
+        accentBg: 'bg-emerald-500/10',
+        barHex: '#16a34a',
+      },
+      {
+        id: 'warp_pipe',
+        title: 'Cano para o Próximo Mundo',
+        subtitle: 'Ação que nos leva ao próximo nível',
+        emoji: '🟢',
+        accentBorder: 'border-sky-500/40',
+        accentText: 'text-sky-600 dark:text-sky-400',
+        accentBg: 'bg-sky-500/12',
+        barHex: '#0284c7',
+      },
+    ],
+  },
 };
 
 export interface StageDefinition {
@@ -339,10 +522,4 @@ export const KUDOS_BADGES = [
   'Salvou o Deploy',
   'Pair Programming Épico',
   'Unblock Instantâneo',
-] as const;
-
-export const POWER_UPS = [
-  { id: 'extra_time', name: '+2 Minutos no Tópico', effect: 'Adiciona 120s ao cronômetro da pauta atual' },
-  { id: 'action_focus', name: 'Foco em Ação', effect: 'Sinaliza ao time para converter a conversa em tarefa concreta' },
-  { id: 'deep_dive', name: 'Deep Dive Técnico', effect: 'Causa +15 de dano extra ao Boss da Sprint' },
 ] as const;

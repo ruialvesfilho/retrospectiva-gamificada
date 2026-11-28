@@ -64,17 +64,37 @@ class RetroAudioEngine {
     this.playTone(659.25, 0.14, 'triangle', 0.14, 0.06);
   }
 
-  playPowerUp() {
-    this.playTone(440, 0.07, 'sawtooth', 0, 0.04);
-    this.playTone(554.37, 0.07, 'sawtooth', 0.06, 0.04);
-    this.playTone(659.25, 0.07, 'sawtooth', 0.12, 0.04);
-    this.playTone(880, 0.18, 'sawtooth', 0.18, 0.05);
-  }
-
   playTimerDone() {
     this.playTone(783.99, 0.14, 'square', 0, 0.05);
     this.playTone(659.25, 0.14, 'square', 0.16, 0.05);
     this.playTone(523.25, 0.25, 'square', 0.32, 0.05);
+  }
+
+  /** Gentle two-note heads-up for the warning threshold. */
+  playAlertWarning() {
+    this.playTone(659.25, 0.1, 'triangle', 0, 0.045);
+    this.playTone(587.33, 0.12, 'triangle', 0.12, 0.045);
+  }
+
+  /** Sharper three-note nudge for the urgency threshold. */
+  playAlertUrgency() {
+    this.playTone(880, 0.09, 'square', 0, 0.05);
+    this.playTone(783.99, 0.09, 'square', 0.11, 0.05);
+    this.playTone(880, 0.09, 'square', 0.22, 0.05);
+  }
+
+  /**
+   * Play the sound for an alert level. 'none' is silent, 'finished' reuses the
+   * existing timer-done jingle. Honors `muted` through `playTone`.
+   */
+  playAlert(level: 'none' | 'warning' | 'urgency' | 'finished') {
+    if (level === 'warning') {
+      this.playAlertWarning();
+    } else if (level === 'urgency') {
+      this.playAlertUrgency();
+    } else if (level === 'finished') {
+      this.playTimerDone();
+    }
   }
 
   playBossDefeated() {

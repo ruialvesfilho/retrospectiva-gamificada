@@ -1,11 +1,13 @@
 import { ChevronRight, Lightbulb } from 'lucide-react';
 import { RETRO_THEMES, STAGES } from '../shared/retroThemes';
+import { getThemeStageDefinition } from '../shared/retroLogic';
 import type { ParticipantRecord, StageNumber, ThemeId } from '../shared/retroTypes';
 
 interface StageStepperProps {
   currentStage: StageNumber;
   themeId: ThemeId;
   isFacilitator: boolean;
+  isClosed?: boolean;
   participants: ParticipantRecord[];
   onSetStage: (stage: StageNumber) => void;
 }
@@ -14,11 +16,12 @@ export function StageStepper({
   currentStage,
   themeId,
   isFacilitator,
+  isClosed = false,
   participants,
   onSetStage,
 }: StageStepperProps) {
   const theme = RETRO_THEMES[themeId];
-  const activeStageDef = STAGES.find((s) => s.number === currentStage) ?? STAGES[0];
+  const activeStageDef = getThemeStageDefinition(themeId, currentStage);
   const typingUsers = participants.filter((p) => p.connected && p.status === 'typing');
 
   return (
@@ -29,22 +32,22 @@ export function StageStepper({
             {STAGES.map((st) => {
               const active = st.number === currentStage;
               const completed = st.number < currentStage;
+              const label = getThemeStageDefinition(themeId, st.number);
               return (
                 <button
                   key={st.number}
                   type="button"
-                  disabled={!isFacilitator}
+                  disabled={!isFacilitator || isClosed}
                   onClick={() => onSetStage(st.number)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    active
-                      ? `${theme.accentBg} font-semibold`
-                      : completed
-                        ? `${theme.accentSoftBg} ${theme.accentText} border ${theme.accentBorder}`
-                        : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-white/10'
-                  } ${isFacilitator ? 'cursor-pointer hover:opacity-90' : 'cursor-default'}`}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${active
+                    ? `${theme.accentBg} font-semibold`
+                    : completed
+                      ? `${theme.accentSoftBg} ${theme.accentText} border ${theme.accentBorder}`
+                      : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-white/10'
+                    } ${isFacilitator && !isClosed ? 'cursor-pointer hover:opacity-90' : 'cursor-default'}`}
                 >
                   <span className="font-mono text-[11px]">{st.number}.</span>
-                  <span>{st.shortTitle}</span>
+                  <span>{label.shortTitle}</span>
                   <span className="hidden sm:inline font-mono text-[10px] opacity-75">
                     {st.durationMin}m
                   </span>
@@ -53,7 +56,7 @@ export function StageStepper({
             })}
           </nav>
 
-          {isFacilitator && currentStage < 6 && (
+          {isFacilitator && !isClosed && currentStage < 6 && (
             <button
               type="button"
               onClick={() => onSetStage((currentStage + 1) as StageNumber)}

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { ActionStage } from './components/ActionStage';
+import { AlertConfigPanel } from './components/AlertConfigPanel';
 import { AuthScreen } from './components/AuthScreen';
 import { BoardStage } from './components/BoardStage';
+import { ClosureOverlay } from './components/ClosureOverlay';
 import { HeaderBar } from './components/HeaderBar';
 import { LobbyStage } from './components/LobbyStage';
 import { RoomBrowser } from './components/RoomBrowser';
@@ -10,8 +12,14 @@ import { StageStepper } from './components/StageStepper';
 import { SummaryStage } from './components/SummaryStage';
 import { VotingStage } from './components/VotingStage';
 import { useRetroSocket } from './hooks/useRetroSocket';
-import { RETRO_THEMES } from './shared/retroThemes';
-import type { StageNumber, UserProfile } from './shared/retroTypes';
+import { computeClosureCountdown } from './shared/retroLogic';
+import { RETRO_THEMES, STAGES } from './shared/retroThemes';
+import type {
+  StageBudgetAlertPayload,
+  StageNumber,
+  TimerAlertPayload,
+  UserProfile,
+} from './shared/retroTypes';
 import { retroAudio } from './utils/soundEffects';
 
 interface ToastMessage {
@@ -33,8 +41,11 @@ export default function App() {
   const [lofiPlaying, setLofiPlaying] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [bossHitPulse, setBossHitPulse] = useState(false);
+  const [closureCountdown, setClosureCountdown] = useState<number | null>(null);
   const prevBossHpRef = useRef<number | null>(null);
   const celebratedRef = useRef<string | null>(null);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const soundEnabledRef = useRef(true);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -135,7 +146,7 @@ export default function App() {
             setActiveRoomId(created.room.id);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [token, pushToast]);
 
@@ -148,13 +159,71 @@ export default function App() {
     });
   }, []);
 
+  const handleTimerAlert = useCallback(
+    (alert: TimerAlertPayload) => {
+      if (!alert || alert.level === 'none') return;
+
+      if (soundEnabledRef.current) {
+        retroAudio.playAlert(alert.level);
+      }
+
+      const timerLabel = alert.timer === 'topic' ? 'do tópico' : 'da sessão';
+      const levelLabel =
+        alert.level === 'finished'
+          ? 'Tempo encerrado'
+          : alert.level === 'urgency'
+            ? 'Tempo quase esgotado'
+            : 'Tempo de atenção';
+
+      if (
+        notificationsEnabled &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(`${levelLabel} — timer ${timerLabel}`, {
+            body: `${Math.max(0, Math.floor(alert.remainingSec))}s restantes na retrospectiva.`,
+            tag: `retro-timer-${alert.timer}-${alert.level}`,
+          });
+        } catch {
+          // Notifications are best-effort and must never break the flow.
+        }
+      }
+    },
+    [notificationsEnabled],
+  );
+
+  const handleStageBudgetAlert = useCallback(
+    (alert: StageBudgetAlertPayload) => {
+      if (!alert) return;
+      const stage = STAGES.find((s) => s.number === alert.stage);
+      const overMin = Math.floor(alert.overBySec / 60);
+      const overLabel =
+        overMin > 0 ? `${overMin} min` : `${Math.max(1, alert.overBySec)} s`;
+      pushToast(
+        `Etapa "${stage?.shortTitle ?? alert.stage}" excedeu o orçamento em ${overLabel}.`,
+        'info',
+      );
+    },
+    [pushToast],
+  );
+
   const { snapshot, connectionState, loading, sendEvent } = useRetroSocket({
     roomId: activeRoomId,
     token,
     onToast: pushToast,
     onBossDefeated: triggerVictoryConfetti,
-    onPowerUp: () => retroAudio.playPowerUp(),
+    onRoomClosed: (closedAt) => {
+      setClosureCountdown(computeClosureCountdown(closedAt));
+    },
+    onTimerAlert: handleTimerAlert,
+    onStageBudgetAlert: handleStageBudgetAlert,
   });
+
+  // Room-level alert sound preference (facilitator controlled) gates alerts.
+  useEffect(() => {
+    soundEnabledRef.current = snapshot?.room.alertConfig?.soundEnabled ?? true;
+  }, [snapshot]);
 
   // Trigger hit shake on Boss HP drop and confetti on stage 6 defeat
   useEffect(() => {
@@ -207,6 +276,7 @@ export default function App() {
     retroAudio.stopLofi();
     setLofiPlaying(false);
     setActiveRoomId(null);
+    setClosureCountdown(null);
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
     window.history.replaceState({}, '', url.toString());
@@ -215,7 +285,7 @@ export default function App() {
   const handleShareRoomLink = useCallback(
     (roomId: string) => {
       const shareUrl = `${window.location.origin}/?room=${encodeURIComponent(roomId)}`;
-      void navigator.clipboard?.writeText(shareUrl).catch(() => {});
+      void navigator.clipboard?.writeText(shareUrl).catch(() => { });
       pushToast('Link de convite copiado! Compartilhe com os participantes.', 'success');
     },
     [pushToast],
@@ -225,6 +295,7 @@ export default function App() {
     retroAudio.stopLofi();
     setLofiPlaying(false);
     setActiveRoomId(null);
+    setClosureCountdown(null);
     setToken(null);
     setUser(null);
   };
@@ -237,13 +308,12 @@ export default function App() {
           <div
             key={t.id}
             role="status"
-            className={`pointer-events-auto px-4 py-2.5 rounded-lg border text-xs font-medium shadow-lg backdrop-blur-md ${
-              t.tone === 'error'
-                ? 'border-rose-500/40 bg-rose-950/90 text-rose-100'
-                : t.tone === 'success'
-                  ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100'
-                  : 'border-zinc-700 bg-zinc-900/95 text-zinc-100'
-            }`}
+            className={`pointer-events-auto px-4 py-2.5 rounded-lg border text-xs font-medium shadow-lg backdrop-blur-md ${t.tone === 'error'
+              ? 'border-rose-500/40 bg-rose-950/90 text-rose-100'
+              : t.tone === 'success'
+                ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100'
+                : 'border-zinc-700 bg-zinc-900/95 text-zinc-100'
+              }`}
           >
             {t.text}
           </div>
@@ -297,6 +367,10 @@ export default function App() {
             onToggleMute={handleToggleMute}
             onToggleLofi={handleToggleLofi}
             onControlTimer={(action) => sendEvent('timer:control', { action })}
+            onExtendSession={() => sendEvent('timer:control', { action: 'extend', extendBySec: 300 })}
+            onShortenTopic={() =>
+              sendEvent('topic_timer:control', { action: 'shorten', durationSec: 180 })
+            }
             onShareRoomLink={handleShareRoomLink}
             onLeaveRoom={leaveRoom}
           />
@@ -305,17 +379,36 @@ export default function App() {
             currentStage={snapshot.room.stage}
             themeId={snapshot.room.theme}
             isFacilitator={snapshot.room.facilitatorEmail === user.email}
+            isClosed={Boolean(snapshot.room.closedAt)}
             participants={snapshot.participants}
             onSetStage={(stage: StageNumber) => sendEvent('stage:set', { stage })}
           />
 
           <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+            {!snapshot.room.closedAt && (
+              <details className="mb-4 group">
+                <summary className="cursor-pointer text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 select-none">
+                  Configurar alertas de tempo
+                </summary>
+                <div className="mt-2 max-w-2xl">
+                  <AlertConfigPanel
+                    config={snapshot.room.alertConfig}
+                    isFacilitator={snapshot.room.facilitatorEmail === user.email}
+                    onUpdate={(update) => sendEvent('alert:config', update)}
+                    onNotificationsChange={setNotificationsEnabled}
+                  />
+                </div>
+              </details>
+            )}
+
             {snapshot.room.stage === 1 && (
               <LobbyStage
                 room={snapshot.room}
                 cardsCount={snapshot.cards.length}
                 clustersCount={snapshot.clusters.length}
                 actionsCount={snapshot.actions.length}
+                cards={snapshot.cards}
+                actions={snapshot.actions}
                 currentUser={user}
                 participants={snapshot.participants}
                 kudos={snapshot.kudos}
@@ -336,6 +429,8 @@ export default function App() {
                 isFacilitator={snapshot.room.facilitatorEmail === user.email}
                 cards={snapshot.cards}
                 clusters={snapshot.clusters}
+                actions={snapshot.actions}
+                kudos={snapshot.kudos}
                 onCreateCard={(columnId, content) =>
                   sendEvent('card:create', { columnId, content })
                 }
@@ -356,13 +451,15 @@ export default function App() {
               <VotingStage
                 themeId={snapshot.room.theme}
                 cards={snapshot.cards}
-                clusters={snapshot.clusters}
+                voteTargets={snapshot.voteTargets}
                 remainingVotes={snapshot.remainingVotes}
                 maxVotesPerUser={snapshot.room.maxVotesPerUser}
                 isFacilitator={snapshot.room.facilitatorEmail === user.email}
-                onToggleVote={(cardId) => {
+                actions={snapshot.actions}
+                kudos={snapshot.kudos}
+                onToggleVote={(target) => {
                   retroAudio.playVote();
-                  sendEvent('vote:toggle', { cardId });
+                  sendEvent('vote:toggle', { targetType: target.type, targetId: target.id });
                 }}
                 onFinishVoting={() => sendEvent('stage:set', { stage: 5 })}
               />
@@ -372,15 +469,13 @@ export default function App() {
               <ActionStage
                 room={snapshot.room}
                 cards={snapshot.cards}
+                clusters={snapshot.clusters}
                 participants={snapshot.participants}
                 actions={snapshot.actions}
-                powerUps={snapshot.powerUps}
+                kudos={snapshot.kudos}
                 isFacilitator={snapshot.room.facilitatorEmail === user.email}
                 onTopicTimerControl={(action, payload) =>
                   sendEvent('topic_timer:control', { action, ...payload })
-                }
-                onTriggerPowerUp={(powerUpId) =>
-                  sendEvent('powerup:trigger', { powerUpId })
                 }
                 onCreateAction={(payload) => sendEvent('action:create', payload)}
                 onToggleAction={(actionId) => sendEvent('action:toggle', { actionId })}
@@ -391,14 +486,20 @@ export default function App() {
               <SummaryStage
                 snapshot={snapshot}
                 currentUser={user}
+                isFacilitator={snapshot.room.facilitatorEmail === user.email}
                 onSubmitRoti={(score, comment) =>
                   sendEvent('roti:submit', { score, comment })
                 }
+                onCloseRoom={() => sendEvent('room:close', {})}
               />
             )}
           </main>
         </div>
       ) : null}
+
+      {closureCountdown !== null && (
+        <ClosureOverlay seconds={closureCountdown} onComplete={handleLogout} />
+      )}
     </div>
   );
 }

@@ -22,9 +22,9 @@ Aplicação web em tempo real para condução de **Sprint Retrospectives gamific
   1. **Lobby & Check-in ("Commit da Sprint"):** Termômetro de bateria (0–100%), resumo em formato `git commit -m "..."` e mural de **Kudos**.
   2. **Coleta de Percepções (Escrita Silenciosa):** Privacidade aplicada no servidor — outros participantes veem apenas placeholders até o facilitador avançar de fase.
   3. **Leitura e Agrupamento:** Revelação instantânea com Drag & Drop (`@dnd-kit`) para mover cards entre colunas ou mesclar cards em clusters nomeáveis.
-  4. **Votação Anônima:** Limite de votos validado no SQLite sem expor a autoria dos votos no payload WebSocket; suporte a atalhos de teclado (`1`, `2`, `3`).
-  5. **Discussão & Plano de Ação:** Timer individual por tópico, Power-Ups cooperativos e criação de ações com múltiplos responsáveis, critérios de aceite e prazo.
-  6. **ROTI & Exportação:** Votação ROTI (1 a 5), derrota do **Boss da Sprint** com confete/efeitos sonoros 8-bit mutáveis, badges cooperativos e exportação em **Markdown** e **JSON**.
+  4. **Votação Anônima:** Cada grupo conta como um único alvo de voto (com seus cards-membros) e cada card solto como alvo individual; limite validado no SQLite sem expor a autoria dos votos no payload WebSocket, com atalhos de teclado (`1`, `2`, `3`).
+  5. **Discussão & Plano de Ação:** Grupos priorizados como um único tópico de discussão, timer por tópico e criação de ações vinculadas a grupo, card ou à sprint, com múltiplos responsáveis e prazo.
+  6. **ROTI, Encerramento & Exportação:** Votação ROTI (1 a 5), derrota do **Boss da Sprint** com confete/efeitos sonoros 8-bit mutáveis, badges cooperativos, exportação em **Markdown** e **JSON** e encerramento persistente pelo facilitador (sala vira somente leitura e permanece no histórico).
 
 ---
 
@@ -121,7 +121,7 @@ O sistema utiliza um servidor Node.js único (`server.ts`) rodando na porta `300
 │   │   └── soundEffects.ts       # Sintetizador Web Audio (SFX 8-bit + Lo-Fi mutáveis)
 │   ├── shared/
 │   │   ├── retroTypes.ts         # Contratos TypeScript compartilhados entre front e back
-│   │   ├── retroThemes.ts        # Definição dos 4 temas, 6 etapas, avatares, kudos e power-ups
+│   │   ├── retroThemes.ts        # Definição dos 4 temas, 6 etapas, avatares e kudos
 │   │   ├── retroLogic.ts         # Regras puras (validação de domínio, Boss HP, redação Etapa 2, export)
 │   │   └── retroLogic.test.ts    # Testes unitários da lógica pura
 │   └── components/
@@ -132,8 +132,9 @@ O sistema utiliza um servidor Node.js único (`server.ts`) rodando na porta `300
 │       ├── LobbyStage.tsx        # Etapa 1: Check-in git commit, bateria e Kudos
 │       ├── BoardStage.tsx        # Etapas 2 e 3: Escrita silenciosa e Drag & Drop / Clusters
 │       ├── VotingStage.tsx       # Etapa 4: Votação anônima com atalhos 1/2/3
-│       ├── ActionStage.tsx       # Etapa 5: Discussão, timer de tópico, Power-Ups e Ações
-│       ├── SummaryStage.tsx      # Etapa 6: ROTI, Badges cooperativos e exportação
+│       ├── ActionStage.tsx       # Etapa 5: Discussão por tópicos/grupos e plano de ação
+│       ├── SummaryStage.tsx      # Etapa 6: ROTI, badges, exportação e encerramento da sala
+│       ├── ClosureOverlay.tsx    # Agradecimento animado + contagem regressiva de encerramento
 │       └── AvatarIcon.tsx        # Ícones tech/geek dos participantes
 └── data/
     └── retrospective.db          # Banco SQLite 3 criado automaticamente em runtime
@@ -142,15 +143,15 @@ O sistema utiliza um servidor Node.js único (`server.ts`) rodando na porta `300
 ### Banco de Dados (SQLite 3 — `data/retrospective.db`)
 
 Configurado com `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;` e `PRAGMA busy_timeout=5000;`:
-- `salas` — Configurações da retrospectiva, etapa atual, streak, timers e HP do Boss.
+- `salas` — Configurações da retrospectiva, etapa atual, streak, timers, HP do Boss e `closed_at` (encerramento persistente).
 - `participantes` — Membros da sala, avatar, status de presença, bateria e commit de check-in.
 - `kudos` — Badges de reconhecimento enviados entre participantes.
 - `clusters` — Grupos de cards criados na Etapa 3.
 - `cards` — Percepções criadas na Etapa 2 com vínculo opcional a clusters.
 - `votos` — Votos anônimos com restrição `UNIQUE(card_id, participante_email)`.
-- `plano_acao` — Itens de ação com múltiplos responsáveis (`assignees_json`), critério de aceite e status.
+- `plano_acao` — Itens de ação com múltiplos responsáveis (`assignees_json`), critério de aceite (legado) e status.
 - `roti_votos` — Avaliações ROTI (1 a 5) por participante.
-- `power_ups` — Histórico de Power-Ups ativados na discussão.
+- `power_ups` — Histórico legado de Power-Ups (somente leitura; ativações foram removidas).
 
 ### Endpoints Principais e WebSocket
 
@@ -159,14 +160,18 @@ Configurado com `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;` e `PRAGMA 
   - `GET /api/auth/config` — Retorna se `devMockAuth` e `googleEnabled` estão ativos e qual `allowedDomain` está configurado.
   - `POST /api/auth/mock-login` — Login simulado (quando `DEV_MOCK_AUTH !== 'false'`).
   - `GET /api/auth/google/url` & `POST /api/auth/google/callback` — Fluxo Google OAuth 2.0.
+  - `POST /api/auth/ws-ticket` — Emite ticket WebSocket de uso único (requer sessão e `roomId` no corpo).
   - `GET /api/auth/me` & `PUT /api/auth/profile` — Perfil e atualização de nome/avatar.
   - `GET /api/rooms` & `POST /api/rooms` — Listagem e criação de salas.
   - `GET /api/rooms/:roomId` — Snapshot completo da sala (com redação automática da Etapa 2 por usuário).
+  - `POST /api/rooms/:roomId/close` — Encerra a retrospectiva (somente facilitador, a partir da Etapa 6; idempotente).
   - `PATCH /api/rooms/:roomId/actions/:actionId` — Alterna conclusão de item do plano de ação.
   - `GET /api/rooms/:roomId/export` — Exportação estruturada em JSON e Markdown.
-- **WebSocket (`ws://<host>/ws?token=<jwt>&roomId=<id>`):**
-  - Autenticado via JWT no handshake `upgrade`.
-  - Sincroniza em tempo real eventos `presence:status`, `checkin:submit`, `kudos:send`, `card:create`, `card:delete`, `card:move`, `card:ungroup`, `cluster:rename`, `vote:toggle`, `stage:set`, `timer:control`, `topic_timer:control`, `powerup:trigger`, `action:create`, `action:toggle` e `roti:submit`.
+  - Salas encerradas recusam qualquer mutação (REST ou WebSocket) com erro, mantendo snapshot e exportação disponíveis para leitura.
+- **WebSocket (`ws[s]://<host>/ws?ticket=<ticket>`):**
+  - O cliente solicita `POST /api/auth/ws-ticket` com `roomId` no corpo; o ticket de uso único expira em 30 segundos e identifica a sala.
+  - O JWT de sessão não é enviado na URL do WebSocket.
+  - Sincroniza em tempo real eventos `presence:status`, `checkin:submit`, `kudos:send`, `card:create`, `card:delete`, `card:move`, `card:ungroup`, `cluster:rename`, `vote:toggle`, `stage:set`, `timer:control`, `topic_timer:control`, `action:create`, `action:toggle`, `roti:submit` e `room:close` (com broadcast de `room:closed`).
 
 ---
 
@@ -233,13 +238,21 @@ npm run lint
 # Gerar build de produção do front-end (pasta dist/)
 npm run build
 
-# Executar servidor em modo produção (serve dist/ + API + WebSockets)
+# Teste local do servidor de produção (na VM, use systemd + Nginx)
 NODE_ENV=production npm start
 ```
 
 ## Instalação e Publicação em VM
 
 O projeto inclui scripts para instalação manual em uma máquina virtual Linux, publicação por releases e manutenção da aplicação em produção. A documentação operacional detalhada está em [deploy/README.md](./deploy/README.md).
+
+#### Checkpoint atual
+
+- Produção publicada em `https://retroapp.duckdns.org`, com certificado Let's Encrypt emitido e renovação automática agendada.
+- O Nginx existente atende esse hostname e `controle-financeiro.duckdns.org` em vhosts separados.
+- O serviço `retrospectivapp` roda com systemd e escuta apenas em `127.0.0.1:3000`; externamente, o acesso passa pelo Nginx em HTTPS.
+- O health check local foi validado com HTTP 200 e SQLite em modo WAL; a aplicação foi confirmada funcionando.
+- Para futuras atualizações, faça `git pull --ff-only origin main` e execute `sudo ./deploy/deploy.sh`. Não reexecute o instalador de provisionamento.
 
 ### Estrutura criada em `/opt/retrospectivapp`
 
@@ -257,7 +270,7 @@ A configuração e o banco ficam separados das versões do código. Dessa forma,
 ### Scripts de operação
 
 ```bash
-# Provisiona Node.js 22, usuário de serviço e systemd (preserva o Nginx existente)
+# Provisionamento inicial; pode atualizar pacotes do sistema
 sudo ./deploy/install.sh
 
 # Faz backup, build, testes e publica uma nova release
@@ -288,8 +301,8 @@ Antes do primeiro deploy, configure `/opt/retrospectivapp/shared/.env` e gere um
 openssl rand -hex 32
 ```
 
-Em produção, configure `DEV_MOCK_AUTH=false`, `ALLOWED_DOMAIN`, `APP_URL`, `JWT_SECRET` e, se utilizar Google OAuth, `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
-O servidor de produção escuta apenas em `127.0.0.1`; o JWT de sessão não é transmitido na URL do WebSocket e o fluxo OAuth valida `state` de uso único. Consulte [deploy/README.md](./deploy/README.md) para publicar o hostname `retroapp.duckdns.org` através de um vhost separado no Nginx.
+Em produção, configure `DEV_MOCK_AUTH=false`, `ALLOWED_DOMAIN`, `APP_URL`, `JWT_SECRET` e, se utilizar Google OAuth, `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`. No Google Cloud Console, a origem autorizada é `https://retroapp.duckdns.org` e o URI de redirecionamento autorizado é `https://retroapp.duckdns.org/auth/callback`. `ALLOWED_DOMAIN` deve ser o domínio corporativo de e-mail, não `duckdns.org`.
+O servidor de produção escuta apenas em `127.0.0.1`; o JWT de sessão não é transmitido na URL do WebSocket e o fluxo OAuth valida `state` de uso único. O provisionamento executa atualizações de pacotes do Ubuntu, que podem reiniciar serviços existentes; planeje uma janela de manutenção e confira os serviços após a instalação. Consulte [deploy/README.md](./deploy/README.md) para os passos e precauções de publicação do hostname dedicado.
 
 
 ---
@@ -298,5 +311,5 @@ O servidor de produção escuta apenas em `127.0.0.1`; o JWT de sessão não é 
 
 ### "Erro de conexão com o servidor de autenticação" ao clicar em Entrar
 - **Causa mais comum:** O front-end foi iniciado isoladamente com `vite` ou `npm run preview`, que servem apenas arquivos estáticos sem as rotas `/api/*` e WebSockets `/ws` do Express.
-- **Solução:** Inicie sempre pelo servidor unificado usando `npm run dev` (desenvolvimento) ou `npm run build && NODE_ENV=production npm start` (produção), garantindo que a porta configurada em `PORT` (`3000`) esteja acessível.
+- **Solução:** Em desenvolvimento, inicie pelo servidor unificado usando `npm run dev`. Em produção, use o serviço systemd e o proxy Nginx documentados em [deploy/README.md](./deploy/README.md); o Node escuta apenas em `127.0.0.1:3000`, que não deve ser exposta publicamente.
 - **Domínio corporativo:** Se `ALLOWED_DOMAIN` estiver configurado (ex.: `luizalabs.com`), utilize um e-mail desse domínio; no modo `DEV_MOCK_AUTH=true`, os perfis rápidos de teste adaptam-se automaticamente ao domínio configurado.

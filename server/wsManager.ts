@@ -14,8 +14,11 @@ import {
   ungroupCard,
 } from './services/boardService.ts';
 import {
+  closeRoom,
   controlExecutionTimer,
   controlTopicTimer,
+  evaluateStageBudgetAlerts,
+  evaluateTimerAlerts,
   getRoomRow,
   getRoomSnapshot,
   joinOrUpdateParticipant,
@@ -23,7 +26,7 @@ import {
   setParticipantStatus,
   setRoomStage,
   submitRotiVote,
-  triggerPowerUp,
+  updateAlertConfig,
 } from './services/roomService.ts';
 import type { ParticipantStatus, StageNumber, UserProfile } from '../src/shared/retroTypes.ts';
 
@@ -86,6 +89,38 @@ export function broadcastRoomEvent(roomId: string, type: string, payload: unknow
   }
 }
 
+/** Notifies all connected participants that the retrospective has been closed. */
+export function broadcastRoomClosure(roomId: string, closedAt: string): void {
+  broadcastRoomEvent(roomId, 'room:closed', { roomId, closedAt });
+}
+
+/** How often the server evaluates timer thresholds. */
+const TIMER_ALERT_INTERVAL_MS = 2000;
+
+/**
+ * Runs one alert evaluation pass, broadcasting each alert to its room. Exposed
+ * for tests and for the periodic loop below.
+ */
+export function runTimerAlertPass(): void {
+  let alerts;
+  let stageAlerts;
+  try {
+    alerts = evaluateTimerAlerts();
+    stageAlerts = evaluateStageBudgetAlerts();
+  } catch {
+    return;
+  }
+  for (const alert of alerts) {
+    broadcastRoomEvent(alert.roomId, 'timer:alert', alert);
+    // Keep clients' displayed time authoritative alongside the alert.
+    broadcastRoomSnapshot(alert.roomId);
+  }
+  for (const alert of stageAlerts) {
+    broadcastRoomEvent(alert.roomId, 'stage:budget-alert', alert);
+    broadcastRoomSnapshot(alert.roomId);
+  }
+}
+
 function hasOtherConnectionForUser(roomId: string, email: string, exclude: ConnectedClient): boolean {
   const clients = roomClients.get(roomId);
   if (!clients) return false;
@@ -99,6 +134,11 @@ function hasOtherConnectionForUser(roomId: string, email: string, exclude: Conne
 
 export function initWebSocketServer(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
+
+  // Server-authoritative timer alerts: a single coarse tick drives every room.
+  const alertTimer = setInterval(runTimerAlertPass, TIMER_ALERT_INTERVAL_MS);
+  alertTimer.unref?.();
+  httpServer.on('close', () => clearInterval(alertTimer));
 
   httpServer.on('upgrade', async (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
@@ -202,7 +242,9 @@ export function initWebSocketServer(httpServer: HttpServer): void {
             break;
           }
           case 'vote:toggle': {
-            toggleVote(roomId, user.email, String(p.cardId ?? ''));
+            const targetType = p.targetType === 'cluster' ? 'cluster' : 'card';
+            const targetId = String(p.targetId ?? p.cardId ?? '');
+            toggleVote(roomId, user.email, targetType, targetId);
             broadcastRoomSnapshot(roomId);
             break;
           }
@@ -217,8 +259,8 @@ export function initWebSocketServer(httpServer: HttpServer): void {
             break;
           }
           case 'timer:control': {
-            const action = String(p.action ?? 'pause') as 'start' | 'pause' | 'reset';
-            controlExecutionTimer(roomId, user.email, action);
+            const action = String(p.action ?? 'pause') as 'start' | 'pause' | 'reset' | 'extend';
+            controlExecutionTimer(roomId, user.email, action, undefined, Number(p.extendBySec ?? 300));
             broadcastRoomSnapshot(roomId);
             break;
           }
@@ -227,19 +269,15 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               | 'start'
               | 'pause'
               | 'reset'
-              | 'select_topic';
+              | 'select_topic'
+              | 'shorten';
             controlTopicTimer(roomId, user.email, action, {
               cardId: typeof p.cardId === 'string' ? p.cardId : null,
+              clusterId: typeof p.clusterId === 'string' ? p.clusterId : null,
               title: typeof p.title === 'string' ? p.title : null,
               durationSec: typeof p.durationSec === 'number' ? p.durationSec : 480,
             });
             broadcastRoomSnapshot(roomId);
-            break;
-          }
-          case 'powerup:trigger': {
-            const evt = triggerPowerUp(roomId, user, String(p.powerUpId ?? 'extra_time'));
-            broadcastRoomSnapshot(roomId);
-            broadcastRoomEvent(roomId, 'powerup:triggered', evt);
             break;
           }
           case 'action:create': {
@@ -252,6 +290,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               dueDate: String(p.dueDate ?? ''),
               assignees,
               linkedCardId: typeof p.linkedCardId === 'string' ? p.linkedCardId : null,
+              linkedClusterId: typeof p.linkedClusterId === 'string' ? p.linkedClusterId : null,
             });
             broadcastRoomSnapshot(roomId);
             break;
@@ -274,6 +313,22 @@ export function initWebSocketServer(httpServer: HttpServer): void {
             if (!prevBoss && nowBoss) {
               broadcastRoomEvent(roomId, 'boss:defeated', { roomId });
             }
+            break;
+          }
+          case 'room:close': {
+            const { closedAt } = closeRoom(roomId, user.email);
+            broadcastRoomSnapshot(roomId);
+            broadcastRoomClosure(roomId, closedAt);
+            break;
+          }
+          case 'alert:config': {
+            updateAlertConfig(roomId, user.email, {
+              soundEnabled: typeof p.soundEnabled === 'boolean' ? p.soundEnabled : undefined,
+              stageBudgetAlertsEnabled:
+                typeof p.stageBudgetAlertsEnabled === 'boolean' ? p.stageBudgetAlertsEnabled : undefined,
+              thresholds: p.thresholds as { warningSec?: number; urgencySec?: number } | undefined,
+            });
+            broadcastRoomSnapshot(roomId);
             break;
           }
           case 'ping': {

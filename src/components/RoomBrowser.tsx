@@ -39,7 +39,7 @@ export function RoomBrowser({
 }: RoomBrowserProps) {
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [name, setName] = useState('Sprint 42 — Core & Performance');
+  const [name, setName] = useState('');
   const [theme, setTheme] = useState<ThemeId>('deploy');
   const [previousRoomId, setPreviousRoomId] = useState<string>('');
   const [maxVotesPerUser, setMaxVotesPerUser] = useState(3);
@@ -230,11 +230,10 @@ export function RoomBrowser({
                       type="button"
                       onClick={() => setTheme(id)}
                       aria-pressed={active}
-                      className={`group rounded-lg border overflow-hidden text-left transition-all ${
-                        active
-                          ? `${cfg.accentBorder} ${cfg.accentSoftBg} ring-1 ring-inset ring-current/15`
-                          : 'border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20'
-                      }`}
+                      className={`group rounded-lg border overflow-hidden text-left transition-all ${active
+                        ? `${cfg.accentBorder} ${cfg.accentSoftBg} ring-1 ring-inset ring-current/15`
+                        : 'border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20'
+                        }`}
                     >
                       <ThemeArtwork
                         themeId={id}
@@ -249,11 +248,11 @@ export function RoomBrowser({
                         </div>
                       </ThemeArtwork>
                       <div className="p-2.5">
-                        <div className="text-[11px] font-medium text-zinc-700 dark:text-zinc-300 truncate">
-                          Boss: {cfg.bossName}
+                        <div className={`text-[11px] font-medium text-zinc-700 dark:text-zinc-300 truncate ${cfg.headingClass ?? ''}`}>
+                          {cfg.hookTitle ?? `Boss: ${cfg.bossName}`}
                         </div>
                         <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                          {cfg.columns.length} colunas
+                          {cfg.hookDescription ?? `${cfg.columns.length} colunas`}
                         </div>
                       </div>
                     </button>
@@ -263,7 +262,7 @@ export function RoomBrowser({
 
               <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className={`font-semibold ${selectedTheme.accentText}`}>
+                  <span className={`font-semibold ${selectedTheme.accentText} ${selectedTheme.headingClass ?? ''}`}>
                     {selectedTheme.emoji} {selectedTheme.name}
                   </span>
                   <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -399,12 +398,20 @@ export function RoomBrowser({
                           <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
                             {r.name}
                           </h3>
+                          {r.closedAt && (
+                            <span
+                              data-testid={`closed-badge-${r.id}`}
+                              className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-white/15 text-[10px] font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300 whitespace-nowrap"
+                            >
+                              Encerrada
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
                           <span className={cfg.accentText}>{cfg.name}</span>
                           <span aria-hidden="true">·</span>
-                          <span>Etapa {r.stage}/6</span>
+                          <span>{r.closedAt ? 'Somente leitura' : `Etapa ${r.stage}/6`}</span>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
                             <Users size={12} />
@@ -461,7 +468,7 @@ export function RoomBrowser({
                         onClick={() => onEnterRoom(r.id)}
                         className={`py-2 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${cfg.accentBg}`}
                       >
-                        <span>Entrar na Sala</span>
+                        <span>{r.closedAt ? 'Ver Resumo' : 'Entrar na Sala'}</span>
                         <ArrowRight size={14} />
                       </button>
                     </div>

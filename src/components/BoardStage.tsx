@@ -13,15 +13,17 @@ import {
 import { EyeOff, GripVertical, Layers, Plus, Trash2, Unlink } from 'lucide-react';
 import { RETRO_THEMES } from '../shared/retroThemes';
 import type {
+  ActionItemRecord,
   CardRecord,
   ClusterRecord,
+  KudosRecord,
   ParticipantStatus,
   StageNumber,
   ThemeId,
   UserProfile,
 } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
-import { ColumnDistributionChart } from './ThemeVisuals';
+import { ColumnDistributionChart, ThemeHookGraphic } from './ThemeVisuals';
 
 interface BoardStageProps {
   stage: StageNumber;
@@ -30,6 +32,8 @@ interface BoardStageProps {
   isFacilitator: boolean;
   cards: CardRecord[];
   clusters: ClusterRecord[];
+  actions?: ActionItemRecord[];
+  kudos?: KudosRecord[];
   onCreateCard: (columnId: string, content: string) => void;
   onDeleteCard: (cardId: string) => void;
   onMoveOrClusterCard: (payload: {
@@ -101,11 +105,10 @@ function DraggableCard({
       }}
       style={style}
       data-testid={`retro-card-${card.id}`}
-      className={`rounded-lg border p-3.5 transition-colors bg-white dark:bg-zinc-950/90 ${
-        isOver
+      className={`rounded-lg border p-3.5 transition-colors bg-white dark:bg-zinc-950/90 ${isOver
           ? 'border-emerald-500 ring-2 ring-emerald-500/30'
           : 'border-zinc-200 dark:border-white/10'
-      } ${isDragging ? 'opacity-40' : ''}`}
+        } ${isDragging ? 'opacity-40' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm text-zinc-900 dark:text-zinc-100 leading-relaxed break-words flex-1">
@@ -198,9 +201,8 @@ function DroppableColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`flex-1 flex flex-col gap-3 rounded-lg transition-colors ${
-        isOver ? `${highlightClass} p-1 -m-1` : ''
-      }`}
+      className={`flex-1 flex flex-col gap-3 rounded-lg transition-colors ${isOver ? `${highlightClass} p-1 -m-1` : ''
+        }`}
     >
       {children}
     </div>
@@ -214,6 +216,8 @@ export function BoardStage({
   isFacilitator,
   cards,
   clusters,
+  actions = [],
+  kudos = [],
   onCreateCard,
   onDeleteCard,
   onMoveOrClusterCard,
@@ -286,6 +290,9 @@ export function BoardStage({
 
   return (
     <div className="space-y-4">
+      {theme.hookTitle && (
+        <ThemeHookGraphic themeId={themeId} cards={cards} actions={actions} kudos={kudos} />
+      )}
       {stage === 2 && (
         <div className={`rounded-xl border ${theme.accentBorder} bg-white dark:bg-zinc-900/90 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-300`}>
           <div className="flex items-center gap-2">
@@ -324,7 +331,7 @@ export function BoardStage({
               >
                 <div className={`px-4 py-3.5 border-b border-zinc-200 dark:border-white/[0.08] ${col.accentBg} flex items-start justify-between gap-2`}>
                   <div>
-                    <h2 className={`text-sm font-bold flex items-center gap-2 ${col.accentText}`}>
+                    <h2 className={`text-sm font-bold flex items-center gap-2 ${col.accentText} ${theme.headingClass ?? ''}`}>
                       <span>{col.emoji}</span>
                       <span>{col.title}</span>
                     </h2>
@@ -363,112 +370,112 @@ export function BoardStage({
 
                   {/* Cards & Clusters */}
                   <DroppableColumn columnId={col.id} highlightClass={`${theme.accentSoftBg} ring-1 ${theme.accentBorder}`}>
-                  {/* Render Clusters first */}
-                  {colClusters.map((cluster) => {
-                    const clusterCards = colCards.filter((c) => c.clusterId === cluster.id);
-                    if (clusterCards.length === 0) return null;
-                    const isEditing = editingClusterId === cluster.id;
+                    {/* Render Clusters first */}
+                    {colClusters.map((cluster) => {
+                      const clusterCards = colCards.filter((c) => c.clusterId === cluster.id);
+                      if (clusterCards.length === 0) return null;
+                      const isEditing = editingClusterId === cluster.id;
 
-                    return (
-                      <div
-                        key={cluster.id}
-                        data-testid={`cluster-${cluster.id}`}
-                        className={`rounded-lg border ${col.accentBorder} ${col.accentBg} p-3 space-y-2.5`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          {isEditing ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                onRenameCluster(cluster.id, clusterTitleDraft);
-                                setEditingClusterId(null);
-                              }}
-                              className="flex-1 flex gap-1.5"
-                            >
-                              <input
-                                type="text"
-                                autoFocus
-                                value={clusterTitleDraft}
-                                onChange={(e) => setClusterTitleDraft(e.target.value)}
-                                className="flex-1 px-2 py-1 text-xs font-semibold rounded border border-zinc-300 dark:border-white/20 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-                              />
-                              <button
-                                type="submit"
-                                className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                      return (
+                        <div
+                          key={cluster.id}
+                          data-testid={`cluster-${cluster.id}`}
+                          className={`rounded-lg border ${col.accentBorder} ${col.accentBg} p-3 space-y-2.5`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            {isEditing ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  onRenameCluster(cluster.id, clusterTitleDraft);
+                                  setEditingClusterId(null);
+                                }}
+                                className="flex-1 flex gap-1.5"
                               >
-                                Salvar
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={clusterTitleDraft}
+                                  onChange={(e) => setClusterTitleDraft(e.target.value)}
+                                  className="flex-1 px-2 py-1 text-xs font-semibold rounded border border-zinc-300 dark:border-white/20 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                                />
+                                <button
+                                  type="submit"
+                                  className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                                >
+                                  Salvar
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingClusterId(cluster.id);
+                                  setClusterTitleDraft(cluster.title);
+                                }}
+                                className={`text-xs font-bold flex items-center gap-1.5 text-left ${col.accentText} hover:underline`}
+                              >
+                                <Layers size={13} />
+                                <span>{cluster.title}</span>
+                                <span className="font-mono opacity-75">({clusterCards.length})</span>
                               </button>
-                            </form>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingClusterId(cluster.id);
-                                setClusterTitleDraft(cluster.title);
-                              }}
-                              className={`text-xs font-bold flex items-center gap-1.5 text-left ${col.accentText} hover:underline`}
-                            >
-                              <Layers size={13} />
-                              <span>{cluster.title}</span>
-                              <span className="font-mono opacity-75">({clusterCards.length})</span>
-                            </button>
-                          )}
-                        </div>
+                            )}
+                          </div>
 
-                        <div className="space-y-2">
-                          {clusterCards.map((card) => (
-                            <DraggableCard
-                              key={card.id}
-                              card={card}
-                              canDrag={canDrag}
-                              canDelete={
-                                card.authorEmail === currentUser.email || isFacilitator
-                              }
-                              inCluster={true}
-                              otherCardsInRoom={[]}
-                              onDelete={onDeleteCard}
-                              onUngroup={onUngroupCard}
-                              onQuickClusterWith={(cid, targetId, targetCol) =>
-                                onMoveOrClusterCard({
-                                  cardId: cid,
-                                  targetColumnId: targetCol,
-                                  mergeWithCardId: targetId,
-                                })
-                              }
-                            />
-                          ))}
+                          <div className="space-y-2">
+                            {clusterCards.map((card) => (
+                              <DraggableCard
+                                key={card.id}
+                                card={card}
+                                canDrag={canDrag}
+                                canDelete={
+                                  card.authorEmail === currentUser.email || isFacilitator
+                                }
+                                inCluster={true}
+                                otherCardsInRoom={[]}
+                                onDelete={onDeleteCard}
+                                onUngroup={onUngroupCard}
+                                onQuickClusterWith={(cid, targetId, targetCol) =>
+                                  onMoveOrClusterCard({
+                                    cardId: cid,
+                                    targetColumnId: targetCol,
+                                    mergeWithCardId: targetId,
+                                  })
+                                }
+                              />
+                            ))}
+                          </div>
                         </div>
+                      );
+                    })}
+
+                    {/* Unclustered Cards */}
+                    {unclusteredCards.map((card) => (
+                      <DraggableCard
+                        key={card.id}
+                        card={card}
+                        canDrag={canDrag}
+                        canDelete={card.authorEmail === currentUser.email || isFacilitator}
+                        inCluster={false}
+                        otherCardsInRoom={visibleOtherCards.filter((c) => c.id !== card.id)}
+                        onDelete={onDeleteCard}
+                        onUngroup={onUngroupCard}
+                        onQuickClusterWith={(cid, targetId, targetCol) =>
+                          onMoveOrClusterCard({
+                            cardId: cid,
+                            targetColumnId: targetCol,
+                            mergeWithCardId: targetId,
+                          })
+                        }
+                      />
+                    ))}
+
+                    {colCards.length === 0 && (
+                      <div className="py-6 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 dark:border-white/10 rounded-lg">
+                        Nenhum card nesta coluna ainda.
                       </div>
-                    );
-                  })}
-
-                  {/* Unclustered Cards */}
-                  {unclusteredCards.map((card) => (
-                    <DraggableCard
-                      key={card.id}
-                      card={card}
-                      canDrag={canDrag}
-                      canDelete={card.authorEmail === currentUser.email || isFacilitator}
-                      inCluster={false}
-                      otherCardsInRoom={visibleOtherCards.filter((c) => c.id !== card.id)}
-                      onDelete={onDeleteCard}
-                      onUngroup={onUngroupCard}
-                      onQuickClusterWith={(cid, targetId, targetCol) =>
-                        onMoveOrClusterCard({
-                          cardId: cid,
-                          targetColumnId: targetCol,
-                          mergeWithCardId: targetId,
-                        })
-                      }
-                    />
-                  ))}
-
-                  {colCards.length === 0 && (
-                    <div className="py-6 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 dark:border-white/10 rounded-lg">
-                      Nenhum card nesta coluna ainda.
-                    </div>
-                  )}
-                </DroppableColumn>
+                    )}
+                  </DroppableColumn>
                 </div>
               </section>
             );

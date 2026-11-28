@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Shield, Skull, Trophy } from 'lucide-react';
 import { RETRO_THEMES } from '../shared/retroThemes';
-import type { ActionItemRecord, CardRecord, RoomMetadata, RotiRecord, ThemeId } from '../shared/retroTypes';
+import { computeThemeHookMetrics } from '../shared/retroLogic';
+import type { ActionItemRecord, CardRecord, KudosRecord, RoomMetadata, RotiRecord, ThemeId } from '../shared/retroTypes';
 
 interface ThemeArtworkProps {
   themeId: ThemeId;
@@ -116,6 +117,169 @@ interface ColumnDistributionChartProps {
   showVotes?: boolean;
 }
 
+interface ThemeHookGraphicProps {
+  themeId: ThemeId;
+  cards: CardRecord[];
+  actions: ActionItemRecord[];
+  kudos: KudosRecord[];
+  compact?: boolean;
+}
+
+/**
+ * Renders the active theme's exclusive mechanic.
+ *
+ * Reads board content only (cards, actions, kudos) — it never touches the
+ * time-based alert/pacing engine. Renders nothing for themes without a hook.
+ */
+export function ThemeHookGraphic({
+  themeId,
+  cards,
+  actions,
+  kudos,
+  compact = false,
+}: ThemeHookGraphicProps) {
+  const theme = RETRO_THEMES[themeId];
+  const hook = computeThemeHookMetrics({ themeId, cards, actions, kudos });
+  if (!hook) return null;
+
+  if (hook.kind === 'cidade_livre') {
+    const heatPct = Math.round((hook.wantedStars / hook.maxStars) * 100);
+    const starColor =
+      hook.wantedStars >= 5 ? '#ef4444' : hook.wantedStars >= 2 ? '#f97316' : '#facc15';
+    const toneText =
+      hook.tone === 'danger'
+        ? 'text-red-300'
+        : hook.tone === 'warning'
+          ? 'text-orange-300'
+          : 'text-emerald-300';
+
+    return (
+      <section
+        data-testid="theme-hook-cidade_livre"
+        aria-label="Nível de Procura de Cidade Livre"
+        className={`rounded-xl border border-amber-500/35 bg-gradient-to-r from-[#1a1033] via-[#130d24] to-zinc-950 text-white ${compact ? 'px-4 py-3' : 'p-4 sm:p-5'
+          }`}
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-amber-300/90">
+              <span>Nível de Procura</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-purple-200/80">
+                {hook.blockerCount}{' '}
+                {hook.blockerCount === 1 ? 'bloqueio' : 'bloqueios'} em Batidas e Fugas
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-300/90">
+                {hook.completedActionsCount}/{hook.totalActionsCount} ações fechadas
+              </span>
+            </div>
+            <div
+              className={`text-base sm:text-lg font-bold text-white ${theme.headingClass ?? ''}`}
+            >
+              {hook.wantedStars}⭐ / {hook.maxStars}⭐ —{' '}
+              <span className={toneText}>{hook.verdict}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:items-end gap-2 shrink-0">
+            <svg
+              viewBox="0 0 176 30"
+              className="w-44 h-7"
+              role="img"
+              aria-label={`${hook.wantedStars} de ${hook.maxStars} estrelas de procura`}
+            >
+              {[0, 1, 2, 3, 4].map((idx) => {
+                const active = idx < hook.wantedStars;
+                const cx = 16 + idx * 36;
+                return (
+                  <g key={idx} transform={`translate(${cx}, 15)`}>
+                    <polygon
+                      points="0,-12 3.5,-4 12,-3.5 5.5,2.2 7.5,10.5 0,6 -7.5,10.5 -5.5,2.2 -12,-3.5 -3.5,-4"
+                      fill={active ? starColor : 'rgba(168, 85, 247, 0.14)'}
+                      stroke={active ? '#fef08a' : 'rgba(168, 85, 247, 0.45)'}
+                      strokeWidth="1.4"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+
+            <div className="flex items-center gap-2 w-44">
+              <svg viewBox="0 0 100 6" className="flex-1 h-1.5" aria-hidden="true">
+                <rect x="0" y="0" width="100" height="6" rx="3" fill="rgba(255,255,255,0.12)" />
+                {heatPct > 0 && (
+                  <rect
+                    x="0"
+                    y="0"
+                    width={heatPct}
+                    height="6"
+                    rx="3"
+                    fill={starColor}
+                  />
+                )}
+              </svg>
+              <span className="text-[10px] font-mono text-purple-200/70 tabular-nums">
+                {heatPct}%
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const toneText =
+    hook.tone === 'danger'
+      ? 'text-red-200'
+      : hook.tone === 'warning'
+        ? 'text-amber-200'
+        : 'text-emerald-200';
+  const hearts = Array.from({ length: Math.max(3, hook.remainingLives) }, (_, i) => i);
+
+  return (
+    <section
+      data-testid="theme-hook-reino_cogumelo"
+      aria-label="Vidas e Cogumelos 1-Up do Reino Cogumelo"
+      className={`rounded-xl border border-sky-500/35 bg-gradient-to-r from-sky-950 via-sky-900/95 to-red-950/90 text-white ${compact ? 'px-4 py-3' : 'p-4 sm:p-5'
+        }`}
+    >
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-sky-200/90">
+            <span>Vidas &amp; Cogumelos 1-Up</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-red-200/85">
+              {hook.lostLives} {hook.lostLives === 1 ? 'casco' : 'cascos'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="text-amber-200/90">{hook.coinsCount} moedas</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-200/90">{hook.oneUps} 1-Up</span>
+          </div>
+          <div className="text-base sm:text-lg font-bold text-white">
+            {hook.remainingLives} {hook.remainingLives === 1 ? 'vida' : 'vidas'} —{' '}
+            <span className={toneText}>{hook.verdict}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+          {hearts.map((i) => (
+            <svg key={i} viewBox="0 0 24 24" className="w-6 h-6">
+              <path
+                d="M12 21s-7.5-4.7-9.3-9A5.2 5.2 0 0 1 12 6.4 5.2 5.2 0 0 1 21.3 12C19.5 16.3 12 21 12 21z"
+                fill={i < hook.remainingLives ? '#ef4444' : 'rgba(255,255,255,0.16)'}
+                stroke="#fef08a"
+                strokeWidth="1"
+              />
+            </svg>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function ColumnDistributionChart({
   themeId,
   cards,
@@ -191,6 +355,10 @@ interface MissionArenaBannerProps {
   clustersCount: number;
   actionsCount: number;
   kudosCount: number;
+  /** Optional board content used to render the theme's exclusive mechanic. */
+  cards?: CardRecord[];
+  actions?: ActionItemRecord[];
+  kudos?: KudosRecord[];
 }
 
 export function MissionArenaBanner({
@@ -199,6 +367,9 @@ export function MissionArenaBanner({
   clustersCount,
   actionsCount,
   kudosCount,
+  cards = [],
+  actions = [],
+  kudos = [],
 }: MissionArenaBannerProps) {
   const theme = RETRO_THEMES[room.theme];
 
@@ -260,6 +431,17 @@ export function MissionArenaBanner({
           </div>
         </div>
       </ThemeArtwork>
+      {theme.hookTitle && (
+        <div className="px-4 pb-4 pt-1">
+          <ThemeHookGraphic
+            themeId={room.theme}
+            cards={cards}
+            actions={actions}
+            kudos={kudos}
+            compact
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -269,9 +451,16 @@ interface SummaryAnalyticsProps {
   cards: CardRecord[];
   actions: ActionItemRecord[];
   roti: RotiRecord[];
+  kudos?: KudosRecord[];
 }
 
-export function SummaryAnalytics({ themeId, cards, actions, roti }: SummaryAnalyticsProps) {
+export function SummaryAnalytics({
+  themeId,
+  cards,
+  actions,
+  roti,
+  kudos = [],
+}: SummaryAnalyticsProps) {
   const theme = RETRO_THEMES[themeId];
   const completedActions = actions.filter((a) => a.completed).length;
   const actionPct = actions.length > 0 ? Math.round((completedActions / actions.length) * 100) : 0;
@@ -283,51 +472,56 @@ export function SummaryAnalytics({ themeId, cards, actions, roti }: SummaryAnaly
   const maxBucket = Math.max(1, ...rotiBuckets.map((b) => b.count));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">
-        <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} />
-      </section>
+    <div className="space-y-6">
+      {theme.hookTitle && (
+        <ThemeHookGraphic themeId={themeId} cards={cards} actions={actions} kudos={kudos} />
+      )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">
+          <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} />
+        </section>
 
-      <section className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-            Pulso ROTI &amp; Execução do Plano
-          </span>
-          <span className="font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
-            {completedActions}/{actions.length} ações ({actionPct}%)
-          </span>
-        </div>
+        <section className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+              Pulso ROTI &amp; Execução do Plano
+            </span>
+            <span className="font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+              {completedActions}/{actions.length} ações ({actionPct}%)
+            </span>
+          </div>
 
-        <div className="space-y-2">
-          {rotiBuckets.map((b) => {
-            const w = b.count === 0 ? 0 : Math.max(8, Math.round((b.count / maxBucket) * 100));
-            return (
-              <div key={b.score} className="flex items-center gap-3 text-xs">
-                <span className="font-mono w-10 text-zinc-600 dark:text-zinc-400 tabular-nums shrink-0">
-                  {b.score} ★
-                </span>
-                <svg viewBox="0 0 100 8" className="flex-1 h-2" aria-hidden="true">
-                  <rect x="0" y="0" width="100" height="8" rx="4" className="fill-zinc-100 dark:fill-zinc-800" />
-                  {w > 0 && (
-                    <rect
-                      x="0"
-                      y="0"
-                      width={w}
-                      height="8"
-                      rx="4"
-                      fill={b.score >= 4 ? theme.barHex : theme.secondaryHex}
-                      className="transition-all duration-300"
-                    />
-                  )}
-                </svg>
-                <span className="font-mono w-6 text-right text-zinc-700 dark:text-zinc-300 tabular-nums shrink-0">
-                  {b.count}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+          <div className="space-y-2">
+            {rotiBuckets.map((b) => {
+              const w = b.count === 0 ? 0 : Math.max(8, Math.round((b.count / maxBucket) * 100));
+              return (
+                <div key={b.score} className="flex items-center gap-3 text-xs">
+                  <span className="font-mono w-10 text-zinc-600 dark:text-zinc-400 tabular-nums shrink-0">
+                    {b.score} ★
+                  </span>
+                  <svg viewBox="0 0 100 8" className="flex-1 h-2" aria-hidden="true">
+                    <rect x="0" y="0" width="100" height="8" rx="4" className="fill-zinc-100 dark:fill-zinc-800" />
+                    {w > 0 && (
+                      <rect
+                        x="0"
+                        y="0"
+                        width={w}
+                        height="8"
+                        rx="4"
+                        fill={b.score >= 4 ? theme.barHex : theme.secondaryHex}
+                        className="transition-all duration-300"
+                      />
+                    )}
+                  </svg>
+                  <span className="font-mono w-6 text-right text-zinc-700 dark:text-zinc-300 tabular-nums shrink-0">
+                    {b.count}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

@@ -1,21 +1,228 @@
 import type {
   ActionItemRecord,
+  AlertLevel,
+  AlertThresholds,
   BadgeAward,
   CardRecord,
   ClusterRecord,
   KudosRecord,
   ParticipantRecord,
+  PacingResult,
   RoomMetadata,
   RotiRecord,
   StageNumber,
+  ThemeHookMetrics,
+  ThemeId,
 } from './retroTypes.ts';
-import { RETRO_THEMES } from './retroThemes.ts';
+import { RETRO_THEMES, STAGES } from './retroThemes.ts';
+import type { StageDefinition } from './retroThemes.ts';
 
 export interface EmailValidationResult {
   valid: boolean;
   normalizedEmail: string;
   domain: string;
   error?: string;
+}
+
+/** Duration of the post-closure thank-you countdown, in seconds. */
+export const CLOSURE_COUNTDOWN_SECONDS = 10;
+
+/** Default alert thresholds per timer kind. */
+export const DEFAULT_ROOM_THRESHOLDS: AlertThresholds = {
+  warningSec: 300,
+  urgencySec: 60,
+  finishedSec: 0,
+};
+
+export const DEFAULT_TOPIC_THRESHOLDS: AlertThresholds = {
+  warningSec: 60,
+  urgencySec: 30,
+  finishedSec: 0,
+};
+
+const ALERT_LEVEL_RANK: Record<AlertLevel, number> = {
+  none: 0,
+  warning: 1,
+  urgency: 2,
+  finished: 3,
+};
+
+export function alertLevelRank(level: AlertLevel): number {
+  return ALERT_LEVEL_RANK[level] ?? 0;
+}
+
+/**
+ * Highest alert level crossed for the current remaining time, never regressing
+ * below `lastLevel`. Returns 'none' when nothing new should fire, which is what
+ * makes repeated ticks idempotent.
+ */
+export function resolveAlertLevel(
+  remainingSec: number,
+  thresholds: AlertThresholds,
+  lastLevel: AlertLevel = 'none',
+): AlertLevel {
+  const safeRemaining = Math.max(0, Math.floor(remainingSec));
+  let crossed: AlertLevel = 'none';
+
+  if (safeRemaining <= thresholds.finishedSec) {
+    crossed = 'finished';
+  } else if (safeRemaining <= thresholds.urgencySec) {
+    crossed = 'urgency';
+  } else if (safeRemaining <= thresholds.warningSec) {
+    crossed = 'warning';
+  }
+
+  return alertLevelRank(crossed) > alertLevelRank(lastLevel) ? crossed : 'none';
+}
+
+/**
+ * Highest alert level actually warranted by `remainingSec` for `thresholds`.
+ * Unlike `resolveAlertLevel` this never suppresses on `lastLevel`: it answers
+ * "which level is true right now?", which is what a client joining mid-countdown
+ * needs so it does not replay an alert that has already passed.
+ */
+export function levelForRemaining(remainingSec: number, thresholds: AlertThresholds): AlertLevel {
+  const safeRemaining = Math.max(0, Math.floor(remainingSec));
+  if (safeRemaining <= thresholds.finishedSec) return 'finished';
+  if (safeRemaining <= thresholds.urgencySec) return 'urgency';
+  if (safeRemaining <= thresholds.warningSec) return 'warning';
+  return 'none';
+}
+
+/**
+ * Downgrades a persisted alert level that the current remaining time no longer
+ * justifies. This is what stops a restarted timer (or a late joiner) from
+ * showing an alert banner for a threshold that is not actually crossed.
+ */
+export function normalizeAlertLevel(
+  remainingSec: number,
+  thresholds: AlertThresholds,
+  persistedLevel: AlertLevel,
+): AlertLevel {
+  const warranted = levelForRemaining(remainingSec, thresholds);
+  return alertLevelRank(persistedLevel) <= alertLevelRank(warranted) ? persistedLevel : warranted;
+}
+
+/**
+ * Compare session progress against the stage budget. `stageElapsedSec` is the
+ * time spent in the current stage; `elapsedSec` is the total session time.
+ * Pure so it can be exhaustively unit-tested.
+ *
+ * Pacing is driven by the slack against the cumulative budget through the
+ * current stage, with the current stage's own overrun treated separately. This
+ * makes both "ahead" (time to spare) and "behind" (stage overrun) reachable.
+ */
+export function computeSessionPacing(input: {
+  elapsedSec: number;
+  currentStage: StageNumber;
+  stageElapsedSec: number;
+  stages: ReadonlyArray<{ number: number; durationMin: number }>;
+  tolerancePct?: number;
+}): PacingResult {
+  const { elapsedSec, currentStage, stageElapsedSec, stages } = input;
+  const tolerancePct = input.tolerancePct ?? 15;
+
+  const budgetBeforeCurrentSec = stages
+    .filter((s) => s.number < currentStage)
+    .reduce((sum, s) => sum + s.durationMin * 60, 0);
+  const currentStageBudgetSec =
+    (stages.find((s) => s.number === currentStage)?.durationMin ?? 0) * 60;
+  const cumulativeBudgetSec = budgetBeforeCurrentSec + currentStageBudgetSec;
+
+  // Positive = time to spare against the cumulative budget; negative = over.
+  const deltaSec = Math.round(cumulativeBudgetSec - elapsedSec);
+  const toleranceSec = Math.max(60, Math.round((cumulativeBudgetSec * tolerancePct) / 100));
+
+  const stageOverBySec = Math.max(0, Math.round(stageElapsedSec - currentStageBudgetSec));
+
+  let pacing: PacingResult['pacing'];
+  if (stageOverBySec > toleranceSec || deltaSec < -toleranceSec) {
+    pacing = 'behind';
+  } else if (stageOverBySec > 0) {
+    pacing = 'at_risk';
+  } else if (deltaSec > toleranceSec) {
+    pacing = 'ahead';
+  } else {
+    pacing = 'on_pace';
+  }
+
+  return {
+    pacing,
+    deltaSec,
+    stageOverBudget: stageOverBySec > 0,
+    stageOverBySec,
+  };
+}
+
+/** Parse persisted alert thresholds, falling back to the defaults. */
+export function parseAlertThresholds(raw: string | null | undefined, fallback: AlertThresholds): AlertThresholds {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AlertThresholds>;
+    const warningSec = Number(parsed.warningSec);
+    const urgencySec = Number(parsed.urgencySec);
+    if (!Number.isFinite(warningSec) || !Number.isFinite(urgencySec)) return fallback;
+    if (warningSec <= 0 || urgencySec < 0 || urgencySec >= warningSec) return fallback;
+    return { warningSec, urgencySec, finishedSec: 0 };
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Remaining seconds of the closure countdown for a client that received (or
+ * joined after) a `room:closed` broadcast. Keeps late joiners in sync with the
+ * facilitator's original timestamp instead of restarting a fresh countdown.
+ */
+export function computeClosureCountdown(closedAt: string, nowMs: number = Date.now()): number {
+  const closedMs = Date.parse(closedAt);
+  if (Number.isNaN(closedMs)) return CLOSURE_COUNTDOWN_SECONDS;
+  const elapsedSec = Math.max(0, Math.floor((nowMs - closedMs) / 1000));
+  return Math.max(0, CLOSURE_COUNTDOWN_SECONDS - elapsedSec);
+}
+
+/**
+ * Stage-budget alert: fires once per stage, only after the stage has run past
+ * its own `durationMin`. Returns `null` when nothing new should be announced,
+ * which makes repeated ticks idempotent.
+ */
+export function evaluateStageBudgetAlert(input: {
+  currentStage: StageNumber;
+  stageElapsedSec: number;
+  stages: ReadonlyArray<{ number: number; durationMin: number }>;
+  lastAlertedStage: StageNumber | null;
+  enabled?: boolean;
+}): { stage: StageNumber; overBySec: number; budgetSec: number } | null {
+  const { currentStage, stageElapsedSec, stages, lastAlertedStage } = input;
+  if (input.enabled === false) return null;
+  if (lastAlertedStage === currentStage) return null;
+
+  const budgetSec = (stages.find((s) => s.number === currentStage)?.durationMin ?? 0) * 60;
+  if (budgetSec <= 0) return null;
+
+  const overBySec = Math.floor(stageElapsedSec) - budgetSec;
+  if (overBySec <= 0) return null;
+
+  return { stage: currentStage, overBySec, budgetSec };
+}
+
+/**
+ * Reconcile the displayed remaining time with the server clock. `remaining` is
+ * the value the server persisted when the timer was last touched, `updatedAt`
+ * is that moment in epoch ms. Background tabs throttle local intervals, so
+ * recomputing from the anchor on every snapshot (and on `visibilitychange`)
+ * removes the accumulated drift.
+ */
+export function reconcileRemaining(
+  remaining: number,
+  running: boolean,
+  updatedAt: number,
+  nowMs: number = Date.now(),
+): number {
+  const safeRemaining = Math.max(0, Math.floor(remaining));
+  if (!running || !updatedAt) return safeRemaining;
+  const elapsedSec = Math.max(0, Math.floor((nowMs - updatedAt) / 1000));
+  return Math.max(0, safeRemaining - elapsedSec);
 }
 
 export function validateCorporateEmail(
@@ -320,7 +527,9 @@ export function generateMarkdownReport(params: {
           ? action.assignees.map((email) => `@${email}`).join(', ')
           : '@time';
       const due = action.dueDate || 'Próxima Sprint';
+      const topic = action.topicLabel ? `Tópico: ${action.topicLabel}` : 'Ação geral da sprint';
       lines.push(`- [${check}] ${action.title} (${owners} - Prazo: ${due})`);
+      lines.push(`  - ${topic}`);
       if (action.acceptanceCriteria.trim()) {
         lines.push(`  - Critério de aceite: ${action.acceptanceCriteria.trim()}`);
       }
@@ -358,4 +567,110 @@ export function generateMarkdownReport(params: {
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Resolves the display definition of a stage for a given theme.
+ *
+ * Number, order and duration always come from the global STAGES array; a theme
+ * may only override the labels. This keeps the ceremony flow identical across
+ * themes while allowing thematic vocabulary.
+ */
+export function getThemeStageDefinition(
+  themeId: ThemeId,
+  stageNumber: StageNumber,
+): StageDefinition {
+  const base = STAGES.find((s) => s.number === stageNumber) ?? STAGES[0];
+  const override = RETRO_THEMES[themeId].stageOverrides?.[stageNumber];
+  if (!override) return base;
+  return {
+    ...base,
+    shortTitle: override.shortTitle,
+    title: override.title ?? override.shortTitle,
+  };
+}
+
+/**
+ * Computes the metrics of a theme's exclusive mechanic.
+ *
+ * Derived exclusively from board content (cards, actions, kudos), never from
+ * time. This keeps the mechanic fully independent from the alert/pacing engine.
+ */
+export function computeThemeHookMetrics(params: {
+  themeId: ThemeId;
+  cards: CardRecord[];
+  actions: ActionItemRecord[];
+  kudos: KudosRecord[];
+}): ThemeHookMetrics {
+  if (params.themeId === 'cidade_livre') {
+    const blockerCount = params.cards.filter(
+      (c) => c.columnId === 'crashes_escapes',
+    ).length;
+    const completedActionsCount = params.actions.filter((a) => a.completed).length;
+    const totalActionsCount = params.actions.length;
+    // Closed concrete actions cool the heat down directly; still-open planned
+    // actions cool half a step each.
+    const cooling =
+      completedActionsCount +
+      Math.floor((totalActionsCount - completedActionsCount) * 0.5);
+    const wantedStars = Math.min(5, Math.max(0, blockerCount - cooling));
+
+    let verdict = 'Saímos limpos!';
+    let tone: 'clean' | 'warning' | 'danger' = 'clean';
+    if (wantedStars >= 5) {
+      verdict = 'A cidade inteira atrás da gente!';
+      tone = 'danger';
+    } else if (wantedStars >= 2) {
+      verdict = 'Esfriando os motores — feche ações para limpar as estrelas';
+      tone = 'warning';
+    }
+
+    return {
+      kind: 'cidade_livre',
+      wantedStars,
+      maxStars: 5,
+      blockerCount,
+      completedActionsCount,
+      totalActionsCount,
+      verdict,
+      tone,
+    };
+  }
+
+  if (params.themeId === 'reino_cogumelo') {
+    const baseLives = 3;
+    const lostLives = params.cards.filter(
+      (c) => c.columnId === 'koopa_shell',
+    ).length;
+    const oneUps = params.kudos.length;
+    const coinsCount = params.cards.filter(
+      (c) => c.columnId === 'coins_collected',
+    ).length;
+    const remainingLives = Math.max(0, baseLives - lostLives + oneUps);
+
+    let verdict = 'Fase sob controle — siga coletando moedas!';
+    let tone: 'clean' | 'warning' | 'danger' = 'clean';
+    if (remainingLives === 0) {
+      verdict = 'Zero vidas! Envie Kudos para ganhar Cogumelos 1-Up';
+      tone = 'danger';
+    } else if (remainingLives === 1) {
+      verdict = 'Última vida — hora de reforçar o time com 1-Ups';
+      tone = 'warning';
+    } else if (oneUps > 0) {
+      verdict = `Combo alegre com +${oneUps} Cogumelo${oneUps === 1 ? '' : 's'} 1-Up via Kudos!`;
+    }
+
+    return {
+      kind: 'reino_cogumelo',
+      baseLives,
+      lostLives,
+      oneUps,
+      remainingLives,
+      coinsCount,
+      verdict,
+      tone,
+    };
+  }
+
+  return null;
 }
