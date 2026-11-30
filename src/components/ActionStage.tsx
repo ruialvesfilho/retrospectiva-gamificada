@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCountdownTimer } from '../hooks/useCountdownTimer';
 import { RETRO_THEMES } from '../shared/retroThemes';
+import { selectActionTopics } from '../shared/retroLogic';
 import type {
   ActionItemRecord,
   CardRecord,
@@ -18,6 +19,7 @@ import type {
   KudosRecord,
   ParticipantRecord,
   RoomMetadata,
+  VoteTargetRecord,
 } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
 import { TimerAlertBanner } from './TimerAlertBanner';
@@ -29,6 +31,7 @@ interface ActionStageProps {
   clusters: ClusterRecord[];
   participants: ParticipantRecord[];
   actions: ActionItemRecord[];
+  voteTargets: VoteTargetRecord[];
   kudos?: KudosRecord[];
   isFacilitator: boolean;
   onTopicTimerControl: (
@@ -63,6 +66,7 @@ export function ActionStage({
   clusters,
   participants,
   actions,
+  voteTargets,
   kudos = [],
   isFacilitator,
   onTopicTimerControl,
@@ -78,10 +82,17 @@ export function ActionStage({
   });
   const topicAlertLevel = room.topicAlertLevel;
 
+  // Only topics that received at least one vote make it to the action agenda.
+  const topicSelection = selectActionTopics({ cards, clusters, voteTargets });
+
   // Topic link selection: a group (cluster), an ungrouped card, or sprint-wide.
-  const [linkedTopic, setLinkedTopic] = useState<string>(
-    clusters[0] ? `cluster:${clusters[0].id}` : cards.find((c) => !c.clusterId) ? `card:${cards.find((c) => !c.clusterId)!.id}` : '',
-  );
+  const [linkedTopic, setLinkedTopic] = useState<string>(() => {
+    const firstCluster = topicSelection.clusters[0];
+    if (firstCluster) return `cluster:${firstCluster.cluster.id}`;
+    const firstCard = topicSelection.cards[0];
+    if (firstCard) return `card:${firstCard.id}`;
+    return '';
+  });
   const [title, setTitle] = useState('');
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -112,15 +123,13 @@ export function ActionStage({
   };
 
   const participantMap = new Map(participants.map((p) => [p.email, p]));
-  const cardsByCluster = new Map<string, CardRecord[]>();
-  for (const card of cards) {
-    if (!card.clusterId) continue;
-    const list = cardsByCluster.get(card.clusterId) ?? [];
-    list.push(card);
-    cardsByCluster.set(card.clusterId, list);
+  const groupedClusters = topicSelection.clusters;
+  const ungroupedCards = topicSelection.cards;
+  // Vote totals for ungrouped cards, sourced from the server-computed targets.
+  const cardVoteTotals = new Map<string, number>();
+  for (const target of voteTargets) {
+    if (target.type === 'card') cardVoteTotals.set(target.id, target.voteCount);
   }
-  const ungroupedCards = cards.filter((c) => !c.clusterId);
-  const groupedClusters = clusters.filter((cl) => (cardsByCluster.get(cl.id)?.length ?? 0) > 0);
 
   return (
     <div className="space-y-4">
@@ -202,15 +211,14 @@ export function ActionStage({
               Tópicos Priorizados por Votos
             </h3>
 
-            {groupedClusters.length === 0 && ungroupedCards.length === 0 ? (
+            {!topicSelection.hasVotedTopics ? (
               <p className="text-xs text-zinc-500 dark:text-zinc-400 py-4">
-                Nenhum card registrado ainda.
+                Nenhum tópico recebeu votos nesta retrospectiva. A pauta de discussão
+                considera apenas tópicos com pelo menos 1 voto.
               </p>
             ) : (
               <div className="space-y-2.5">
-                {groupedClusters.map((cluster) => {
-                  const members = cardsByCluster.get(cluster.id) ?? [];
-                  const voteTotal = members.reduce((sum, c) => sum + c.voteCount, 0);
+                {groupedClusters.map(({ cluster, members, voteTotal }) => {
                   const col = theme.columns.find((c) => c.id === cluster.columnId);
                   const isActive = room.activeTopicClusterId === cluster.id;
                   return (
@@ -287,7 +295,7 @@ export function ActionStage({
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
-                          <span>{card.voteCount} {card.voteCount === 1 ? 'voto' : 'votos'}</span>
+                          <span>{cardVoteTotals.get(card.id) ?? 0} {(cardVoteTotals.get(card.id) ?? 0) === 1 ? 'voto' : 'votos'}</span>
                           <span aria-hidden="true">·</span>
                           <span>{col?.emoji} {col?.title}</span>
                         </div>
@@ -350,24 +358,18 @@ export function ActionStage({
                   <option value="">Ação geral da sprint</option>
                   {groupedClusters.length > 0 && (
                     <optgroup label="Grupos">
-                      {groupedClusters.map((cl) => {
-                        const voteTotal = (cardsByCluster.get(cl.id) ?? []).reduce(
-                          (sum, c) => sum + c.voteCount,
-                          0,
-                        );
-                        return (
-                          <option key={cl.id} value={`cluster:${cl.id}`}>
-                            ({voteTotal}v) {cl.title}
-                          </option>
-                        );
-                      })}
+                      {groupedClusters.map(({ cluster, voteTotal }) => (
+                        <option key={cluster.id} value={`cluster:${cluster.id}`}>
+                          ({voteTotal}v) {cluster.title}
+                        </option>
+                      ))}
                     </optgroup>
                   )}
                   {ungroupedCards.length > 0 && (
                     <optgroup label="Cards individuais">
                       {ungroupedCards.map((c) => (
                         <option key={c.id} value={`card:${c.id}`}>
-                          ({c.voteCount}v) {c.content.slice(0, 70)}
+                          ({cardVoteTotals.get(c.id) ?? 0}v) {c.content.slice(0, 70)}
                         </option>
                       ))}
                     </optgroup>

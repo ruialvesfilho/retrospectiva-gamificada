@@ -35,6 +35,8 @@ The system SHALL automatically start the room's persisted 60-minute timer the fi
 ### Requirement: Vote on grouped cards as one topic
 The system SHALL present each card group as one voting target, containing its member cards, and SHALL present each ungrouped card as an individual voting target. A participant SHALL be able to cast at most one vote on a given group or ungrouped card, and every vote target SHALL consume one of that participant's configured votes. The displayed group total SHALL equal the sum of votes cast for that group.
 
+Every report and export of voting results SHALL present a group's vote total as the total cast on the group itself, never as the sum of the votes recorded on its member cards. Member cards of a group SHALL be reported under the group and SHALL NOT be reported as separate topics with their own vote counts. Ungrouped cards SHALL be reported with their own individual vote totals.
+
 #### Scenario: Participant views grouped and ungrouped topics
 - **WHEN** the voting stage contains a group and one or more cards outside any group
 - **THEN** the participant sees one voting target for the group with its member cards and a separate target for each ungrouped card
@@ -63,8 +65,30 @@ The system SHALL present each card group as one voting target, containing its me
 - **WHEN** the voting stage ends
 - **THEN** groups are ranked by their aggregate vote totals and ungrouped cards are ranked by their individual vote totals
 
+#### Scenario: Markdown export reports a group with its own vote total
+- **WHEN** the facilitator exports the retrospective as Markdown and a group received votes while its member cards hold no individual votes
+- **THEN** the exported prioritized perceptions show the group once with the group's vote total and list its member cards beneath it without repeating that total on each member card
+
+#### Scenario: Markdown export orders topics by vote total
+- **WHEN** the exported prioritized perceptions contain both groups and ungrouped cards
+- **THEN** they are ordered by vote total in descending order, with groups and ungrouped cards competing in the same ranking
+
+#### Scenario: Column distribution counts group votes
+- **WHEN** a column contains a group that received votes and its member cards hold no individual votes
+- **THEN** the column's displayed vote total includes the votes cast on that group
+
+#### Scenario: Board ordering respects group vote totals
+- **WHEN** the board is ordered by priority and a group received more votes than any ungrouped card
+- **THEN** the group's member cards are ordered ahead of ungrouped cards with fewer votes
+
+#### Scenario: Top-voted card badge considers groups
+- **WHEN** a group received the highest vote total in the retrospective
+- **THEN** the top-voted-card badge is awarded based on the group's vote total rather than reporting zero for its member cards
+
 ### Requirement: Discuss and create actions against grouped topics
 The system SHALL treat a group as one prioritized discussion topic and SHALL allow actions to link to a group, an ungrouped card, or the sprint generally. Selecting a group for discussion SHALL identify the group as the active topic and SHALL include its member cards in the topic context.
+
+The action stage SHALL present as prioritized discussion topics only those topics that received at least one vote. A topic with zero votes SHALL NOT be presented as a discussion topic and SHALL NOT be offered as a linkable topic. For a group, the qualifying vote total SHALL be the number of votes cast for the group as a whole, not the sum of the votes recorded on its individual member cards. When no topic qualifies, the system SHALL inform that no voted topics are available and SHALL continue to allow creating a sprint-wide action.
 
 #### Scenario: Facilitator selects a group for discussion
 - **WHEN** the facilitator starts discussion for a grouped topic in the action stage
@@ -81,6 +105,26 @@ The system SHALL treat a group as one prioritized discussion topic and SHALL all
 #### Scenario: Facilitator creates a sprint-wide action
 - **WHEN** the facilitator creates an action without selecting a topic
 - **THEN** the action is saved as a sprint-wide action and its topic is displayed as general to the sprint
+
+#### Scenario: Topic with zero votes is excluded from the agenda
+- **WHEN** the action stage contains an ungrouped card that received no votes
+- **THEN** that card does not appear in the prioritized topics list and is not offered in the topic selector
+
+#### Scenario: Topic with one vote is included in the agenda
+- **WHEN** the action stage contains an ungrouped card that received exactly one vote
+- **THEN** that card appears in the prioritized topics list and is offered in the topic selector
+
+#### Scenario: Group qualifies through its own votes
+- **WHEN** a group received votes cast on the group itself while its member cards hold no individual votes
+- **THEN** the group appears in the prioritized topics list, is offered in the topic selector, and its displayed vote total equals the votes cast for the group
+
+#### Scenario: Group with zero votes is excluded from the agenda
+- **WHEN** neither a group nor any of its member cards received a vote
+- **THEN** the group does not appear in the prioritized topics list and is not offered in the topic selector
+
+#### Scenario: No topic qualifies for the agenda
+- **WHEN** the action stage contains topics but none received a vote
+- **THEN** the system informs that no voted topics are available and the sprint-wide action option remains selectable
 
 ### Requirement: Action creation omits acceptance criteria and displays action details
 The system SHALL NOT request acceptance criteria when creating a new action. Each action in the plan SHALL display its action description ("O que será feito?"), linked topic, due date, and responsible participants. Existing acceptance-criteria data SHALL be preserved and SHALL NOT be required to create or display an action.

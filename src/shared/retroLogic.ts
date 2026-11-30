@@ -13,6 +13,7 @@ import type {
   StageNumber,
   ThemeHookMetrics,
   ThemeId,
+  VoteTargetRecord,
 } from './retroTypes.ts';
 import { RETRO_THEMES, STAGES } from './retroThemes.ts';
 import type { StageDefinition } from './retroThemes.ts';
@@ -381,13 +382,138 @@ export function redactBoardForUser(
   });
 }
 
-export function sortCardsByPriority(cards: CardRecord[]): CardRecord[] {
+export function sortCardsByPriority(
+  cards: CardRecord[],
+  totals?: Map<string, number>,
+): CardRecord[] {
+  const totalOf = (card: CardRecord) => totals?.get(card.id) ?? card.voteCount;
   return [...cards].sort((a, b) => {
-    if (b.voteCount !== a.voteCount) {
-      return b.voteCount - a.voteCount;
+    const aVotes = totalOf(a);
+    const bVotes = totalOf(b);
+    if (bVotes !== aVotes) {
+      return bVotes - aVotes;
     }
     return a.position - b.position;
   });
+}
+
+/**
+ * Resolves the effective vote total of every card.
+ *
+ * Votes are persisted against the target they were cast on: a group holds its
+ * own votes (`target_type = 'cluster'`) and its member cards keep none. Reading
+ * `card.voteCount` therefore reports zero for every grouped card. This helper
+ * maps the server-computed targets into two lookups so every consumer reports
+ * the group total for grouped cards and the card total for ungrouped ones.
+ *
+ * `cardTotals` is keyed by card id and includes both grouped and ungrouped
+ * cards, so callers can sort or render any card without branching. `clusterTotals`
+ * exposes the group totals directly.
+ */
+export function resolveVoteTotals(params: {
+  cards: CardRecord[];
+  voteTargets: VoteTargetRecord[];
+}): { cardTotals: Map<string, number>; clusterTotals: Map<string, number> } {
+  const cardTotals = new Map<string, number>();
+  const clusterTotals = new Map<string, number>();
+
+  for (const target of params.voteTargets) {
+    if (target.type === 'cluster') {
+      clusterTotals.set(target.id, target.voteCount);
+    } else {
+      cardTotals.set(target.id, target.voteCount);
+    }
+  }
+
+  // Grouped cards inherit their group's total; ungrouped cards keep their own.
+  for (const card of params.cards) {
+    if (card.clusterId) {
+      cardTotals.set(card.id, clusterTotals.get(card.clusterId) ?? 0);
+    } else if (!cardTotals.has(card.id)) {
+      cardTotals.set(card.id, card.voteCount);
+    }
+  }
+
+  return { cardTotals, clusterTotals };
+}
+
+/**
+ * A group topic that qualified for the action agenda, paired with its member
+ * cards and the vote total cast on the group itself.
+ */
+export interface ActionTopicCluster {
+  cluster: ClusterRecord;
+  members: CardRecord[];
+  voteTotal: number;
+}
+
+export interface ActionTopicSelection {
+  clusters: ActionTopicCluster[];
+  cards: CardRecord[];
+  hasVotedTopics: boolean;
+}
+
+/**
+ * Selects the topics eligible for the action-plan agenda.
+ *
+ * A topic qualifies when it received at least one vote. Group totals come from
+ * the vote targets (votes are stored against the group, never against its
+ * member cards), so a group whose cards all read `voteCount === 0` can still
+ * qualify. Cards inside a group are represented by the group and never listed
+ * individually. Both lists stay ordered by vote total, descending.
+ */
+export function selectActionTopics(params: {
+  cards: CardRecord[];
+  clusters: ClusterRecord[];
+  voteTargets: VoteTargetRecord[];
+}): ActionTopicSelection {
+  const { cards, clusters, voteTargets } = params;
+
+  const clusterVotes = new Map<string, number>();
+  const cardVotes = new Map<string, number>();
+  for (const target of voteTargets) {
+    if (target.type === 'cluster') {
+      clusterVotes.set(target.id, target.voteCount);
+    } else {
+      cardVotes.set(target.id, target.voteCount);
+    }
+  }
+
+  const cardsByCluster = new Map<string, CardRecord[]>();
+  for (const card of cards) {
+    if (!card.clusterId) continue;
+    const list = cardsByCluster.get(card.clusterId) ?? [];
+    list.push(card);
+    cardsByCluster.set(card.clusterId, list);
+  }
+
+  const qualifiedClusters: ActionTopicCluster[] = [];
+  for (const cluster of clusters) {
+    const members = cardsByCluster.get(cluster.id) ?? [];
+    if (members.length === 0) continue;
+    const voteTotal = clusterVotes.get(cluster.id) ?? 0;
+    if (voteTotal < 1) continue;
+    qualifiedClusters.push({ cluster, members, voteTotal });
+  }
+  qualifiedClusters.sort((a, b) => {
+    if (b.voteTotal !== a.voteTotal) return b.voteTotal - a.voteTotal;
+    return a.cluster.position - b.cluster.position;
+  });
+
+  const qualifiedCards = cards
+    .filter((card) => !card.clusterId && (cardVotes.get(card.id) ?? 0) >= 1)
+    .sort((a, b) => {
+      const aVotes = cardVotes.get(a.id) ?? 0;
+      const bVotes = cardVotes.get(b.id) ?? 0;
+      if (bVotes !== aVotes) return bVotes - aVotes;
+      return a.position - b.position;
+    });
+
+  return {
+    clusters: qualifiedClusters,
+    cards: qualifiedCards,
+    hasVotedTopics: qualifiedClusters.length > 0 || qualifiedCards.length > 0,
+  };
 }
 
 export function computeCooperativeBadges(params: {
@@ -396,6 +522,7 @@ export function computeCooperativeBadges(params: {
   kudos: KudosRecord[];
   actions: ActionItemRecord[];
   participants: ParticipantRecord[];
+  voteTargets?: VoteTargetRecord[];
 }): BadgeAward[] {
   const participantMap = new Map(params.participants.map((p) => [p.email, p]));
   const nameOf = (email: string | null) => {
@@ -403,9 +530,30 @@ export function computeCooperativeBadges(params: {
     return participantMap.get(email)?.name ?? email.split('@')[0];
   };
 
-  // 1. Arquiteto de Ideias (card com mais votos)
-  const sortedCards = sortCardsByPriority(params.cards);
-  const topCard = sortedCards[0];
+  // 1. Arquiteto de Ideias (tópico com mais votos: grupo ou card solto)
+  const { cardTotals, clusterTotals } = resolveVoteTotals({
+    cards: params.cards,
+    voteTargets: params.voteTargets ?? [],
+  });
+  let topCard: CardRecord | undefined;
+  let topCardVotes = 0;
+  for (const cluster of params.clusters) {
+    const members = params.cards.filter((c) => c.clusterId === cluster.id);
+    if (members.length === 0) continue;
+    const votes = clusterTotals.get(cluster.id) ?? 0;
+    if (votes > topCardVotes) {
+      topCardVotes = votes;
+      topCard = [...members].sort((a, b) => a.position - b.position)[0];
+    }
+  }
+  for (const card of params.cards) {
+    if (card.clusterId) continue;
+    const votes = cardTotals.get(card.id) ?? card.voteCount;
+    if (votes > topCardVotes) {
+      topCardVotes = votes;
+      topCard = card;
+    }
+  }
 
   // 2. Clean Code (quem mais agrupou cards)
   const topOrganizer = [...params.participants].sort(
@@ -442,7 +590,6 @@ export function computeCooperativeBadges(params: {
     }
   }
 
-  const topCardVotes = topCard?.voteCount ?? 0;
   const topOrgMoves = topOrganizer?.clusterMovesCount ?? 0;
 
   return [
@@ -497,6 +644,7 @@ export function generateMarkdownReport(params: {
   kudos: KudosRecord[];
   roti: RotiRecord[];
   badges: BadgeAward[];
+  voteTargets?: VoteTargetRecord[];
 }): string {
   const theme = RETRO_THEMES[params.room.theme];
   const avgRoti =
@@ -537,18 +685,69 @@ export function generateMarkdownReport(params: {
   }
 
   lines.push('', `## Percepções Priorizadas`, '');
+
+  const { cardTotals, clusterTotals } = resolveVoteTotals({
+    cards: params.cards,
+    voteTargets: params.voteTargets ?? [],
+  });
+  const clusterTitles = new Map(params.clusters.map((cl) => [cl.id, cl.title]));
+
   for (const col of theme.columns) {
     lines.push(`### ${col.emoji} ${col.title}`);
-    const colCards = sortCardsByPriority(params.cards.filter((c) => c.columnId === col.id));
-    if (colCards.length === 0) {
+
+    const colCards = params.cards.filter((c) => c.columnId === col.id);
+
+    // One entry per group, plus one per ungrouped card. A group is a single
+    // topic: its votes live on the group, never on its member cards.
+    type Topic =
+      | { kind: 'cluster'; id: string; title: string; votes: number; members: CardRecord[] }
+      | { kind: 'card'; id: string; title: string; votes: number; position: number };
+
+    const topics: Topic[] = [];
+
+    for (const cluster of params.clusters) {
+      const members = colCards.filter((c) => c.clusterId === cluster.id);
+      if (members.length === 0) continue;
+      topics.push({
+        kind: 'cluster',
+        id: cluster.id,
+        title: cluster.title,
+        votes: clusterTotals.get(cluster.id) ?? 0,
+        members: [...members].sort((a, b) => a.position - b.position),
+      });
+    }
+
+    for (const card of colCards) {
+      if (card.clusterId) continue;
+      topics.push({
+        kind: 'card',
+        id: card.id,
+        title: card.content,
+        votes: cardTotals.get(card.id) ?? card.voteCount,
+        position: card.position,
+      });
+    }
+
+    topics.sort((a, b) => {
+      if (b.votes !== a.votes) return b.votes - a.votes;
+      const aPos = a.kind === 'card' ? a.position : (a.members[0]?.position ?? 0);
+      const bPos = b.kind === 'card' ? b.position : (b.members[0]?.position ?? 0);
+      return aPos - bPos;
+    });
+
+    if (topics.length === 0) {
       lines.push(`- _Sem itens nesta coluna_`);
     } else {
-      const clusterMap = new Map(params.clusters.map((cl) => [cl.id, cl.title]));
-      for (const c of colCards) {
-        const clusterPrefix = c.clusterId && clusterMap.has(c.clusterId)
-          ? `[${clusterMap.get(c.clusterId)}] `
-          : '';
-        lines.push(`- (${c.voteCount} ${c.voteCount === 1 ? 'voto' : 'votos'}) ${clusterPrefix}${c.content}`);
+      for (const topic of topics) {
+        const label = topic.votes === 1 ? 'voto' : 'votos';
+        if (topic.kind === 'card') {
+          lines.push(`- (${topic.votes} ${label}) ${topic.title}`);
+        } else {
+          lines.push(`- (${topic.votes} ${label}) [${topic.title}]`);
+          for (const member of topic.members) {
+            lines.push(`  - ${member.content}`);
+          }
+        }
       }
     }
     lines.push('');

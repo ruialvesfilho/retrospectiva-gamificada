@@ -1,8 +1,16 @@
 import { useState } from 'react';
 import { Shield, Skull, Trophy } from 'lucide-react';
 import { RETRO_THEMES } from '../shared/retroThemes';
-import { computeThemeHookMetrics } from '../shared/retroLogic';
-import type { ActionItemRecord, CardRecord, KudosRecord, RoomMetadata, RotiRecord, ThemeId } from '../shared/retroTypes';
+import { computeThemeHookMetrics, resolveVoteTotals } from '../shared/retroLogic';
+import type {
+  ActionItemRecord,
+  CardRecord,
+  KudosRecord,
+  RoomMetadata,
+  RotiRecord,
+  ThemeId,
+  VoteTargetRecord,
+} from '../shared/retroTypes';
 
 interface ThemeArtworkProps {
   themeId: ThemeId;
@@ -115,6 +123,7 @@ interface ColumnDistributionChartProps {
   themeId: ThemeId;
   cards: CardRecord[];
   showVotes?: boolean;
+  voteTargets?: VoteTargetRecord[];
 }
 
 interface ThemeHookGraphicProps {
@@ -284,12 +293,28 @@ export function ColumnDistributionChart({
   themeId,
   cards,
   showVotes = false,
+  voteTargets,
 }: ColumnDistributionChartProps) {
   const theme = RETRO_THEMES[themeId];
   const totalCards = cards.length;
+  const { cardTotals, clusterTotals } = resolveVoteTotals({
+    cards,
+    voteTargets: voteTargets ?? [],
+  });
   const counts = theme.columns.map((col) => {
     const colCards = cards.filter((c) => c.columnId === col.id);
-    const votes = colCards.reduce((sum, c) => sum + c.voteCount, 0);
+    // Count each group once (its votes live on the group) plus ungrouped cards.
+    const seenClusters = new Set<string>();
+    let votes = 0;
+    for (const c of colCards) {
+      if (c.clusterId) {
+        if (seenClusters.has(c.clusterId)) continue;
+        seenClusters.add(c.clusterId);
+        votes += clusterTotals.get(c.clusterId) ?? 0;
+      } else {
+        votes += cardTotals.get(c.id) ?? c.voteCount;
+      }
+    }
     return {
       col,
       count: colCards.length,
@@ -452,6 +477,7 @@ interface SummaryAnalyticsProps {
   actions: ActionItemRecord[];
   roti: RotiRecord[];
   kudos?: KudosRecord[];
+  voteTargets?: VoteTargetRecord[];
 }
 
 export function SummaryAnalytics({
@@ -460,6 +486,7 @@ export function SummaryAnalytics({
   actions,
   roti,
   kudos = [],
+  voteTargets,
 }: SummaryAnalyticsProps) {
   const theme = RETRO_THEMES[themeId];
   const completedActions = actions.filter((a) => a.completed).length;
@@ -478,7 +505,7 @@ export function SummaryAnalytics({
       )}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">
-          <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} />
+          <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} voteTargets={voteTargets} />
         </section>
 
         <section className="lg:col-span-5 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-6 space-y-4">

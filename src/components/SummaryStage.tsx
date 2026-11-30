@@ -20,7 +20,7 @@ export function SummaryStage({
   onSubmitRoti,
   onCloseRoom,
 }: SummaryStageProps) {
-  const { room, participants, cards, clusters, actions, kudos, roti, badges } = snapshot;
+  const { room, participants, cards, clusters, actions, kudos, roti, badges, voteTargets } = snapshot;
   const theme = RETRO_THEMES[room.theme];
   const isClosed = Boolean(room.closedAt);
   const [confirmingClose, setConfirmingClose] = useState(false);
@@ -46,8 +46,9 @@ export function SummaryStage({
         kudos,
         roti,
         badges,
+        voteTargets,
       }),
-    [room, participants, cards, clusters, actions, kudos, roti, badges],
+    [room, participants, cards, clusters, actions, kudos, roti, badges, voteTargets],
   );
 
   const handleCopyMarkdown = async () => {
@@ -172,7 +173,7 @@ export function SummaryStage({
       </section>
 
       {/* Theme-Colored SVG Analytics */}
-      <SummaryAnalytics themeId={room.theme} cards={cards} actions={actions} roti={roti} kudos={kudos} />
+      <SummaryAnalytics themeId={room.theme} cards={cards} actions={actions} roti={roti} kudos={kudos} voteTargets={voteTargets} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* ROTI + Badges */}

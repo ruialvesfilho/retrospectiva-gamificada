@@ -12,6 +12,7 @@ import {
   parseAlertThresholds,
   redactBoardForUser,
   resolveAlertLevel,
+  resolveVoteTotals,
   sortCardsByPriority,
 } from '../../src/shared/retroLogic.ts';
 import { RETRO_THEMES, STAGES } from '../../src/shared/retroThemes.ts';
@@ -951,7 +952,13 @@ export function getRoomSnapshot(
     createdAt: c.created_at,
   }));
 
-  const orderedCards = room.stage >= 5 ? sortCardsByPriority(fullCards) : fullCards;
+  const voteTargets =
+    room.stage >= 4 ? buildVoteTargets(roomId, viewerEmail, fullCards, clusters, db) : [];
+
+  // Votes cast on a group live on the group, so grouped cards read zero from the
+  // card query. Resolve the effective totals before ordering the board.
+  const { cardTotals } = resolveVoteTotals({ cards: fullCards, voteTargets });
+  const orderedCards = room.stage >= 5 ? sortCardsByPriority(fullCards, cardTotals) : fullCards;
   const visibleCards = redactBoardForUser(orderedCards, room.stage, viewerEmail);
 
   const usedVotes = (
@@ -959,9 +966,6 @@ export function getRoomSnapshot(
       .prepare('SELECT COUNT(*) as c FROM votos WHERE sala_id = ? AND participante_email = ?')
       .get(roomId, viewerEmail) as { c: number }
   ).c;
-
-  const voteTargets =
-    room.stage >= 4 ? buildVoteTargets(roomId, viewerEmail, fullCards, clusters, db) : [];
 
   const actionRows = db
     .prepare('SELECT * FROM plano_acao WHERE sala_id = ? ORDER BY created_at DESC')

@@ -236,6 +236,14 @@ sudo ufw status verbose
 
 As regras devem permitir SSH e o perfil Nginx (HTTP/HTTPS), sem regra para TCP 3000. Se for necessário adicionar regras, preserve SSH antes de ativar/alterar o UFW e valide também as regras externas na Cloud Magalu.
 
+## Endurecimento do sudo
+
+O `sudo` de `ubuntu` é hoje irrestrito (`NOPASSWD:ALL`) e o `deploy.sh` executado em produção vive em `/tmp/retrospectivapp`, gravável pelo próprio usuário. Isso significa que os scripts que rodam como root podem ser editados por `ubuntu`.
+
+O diagnóstico completo, o modelo de ameaça e as duas opções de correção estão em [`SEGURANCA-SUDOERS.md`](./SEGURANCA-SUDOERS.md). **Nenhuma mudança foi aplicada** — o documento é para decisão.
+
+Ao restringir o `sudo`, lembre-se de que o `controle_financeiro.service` (o outro site da VM) também depende dele para reiniciar: qualquer regra restrita precisa incluí-lo explicitamente.
+
 ## Importante
 
 - Não use `DEV_MOCK_AUTH=true` em produção.

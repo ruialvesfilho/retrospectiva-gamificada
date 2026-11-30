@@ -472,6 +472,7 @@ export default function App() {
                 clusters={snapshot.clusters}
                 participants={snapshot.participants}
                 actions={snapshot.actions}
+                voteTargets={snapshot.voteTargets}
                 kudos={snapshot.kudos}
                 isFacilitator={snapshot.room.facilitatorEmail === user.email}
                 onTopicTimerControl={(action, payload) =>

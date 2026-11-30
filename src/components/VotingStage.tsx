@@ -102,7 +102,7 @@ export function VotingStage({
 
       {cards.length > 0 && (
         <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-4">
-          <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} />
+          <ColumnDistributionChart themeId={themeId} cards={cards} showVotes={true} voteTargets={voteTargets} />
         </section>
       )}
 

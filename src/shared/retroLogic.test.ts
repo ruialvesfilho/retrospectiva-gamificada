@@ -17,10 +17,12 @@ import {
   reconcileRemaining,
   redactBoardForUser,
   resolveAlertLevel,
+  resolveVoteTotals,
+  selectActionTopics,
   sortCardsByPriority,
   validateCorporateEmail,
 } from './retroLogic.ts';
-import type { CardRecord, RoomMetadata } from './retroTypes.ts';
+import type { CardRecord, ClusterRecord, RoomMetadata, VoteTargetRecord } from './retroTypes.ts';
 
 test('validateCorporateEmail accepts configured domain and rejects external domains', () => {
   const ok = validateCorporateEmail('Ana.Dev@SuaEmpresa.com.br ', 'suaempresa.com.br');
@@ -458,4 +460,434 @@ test('normalizeAlertLevel discards levels the remaining time no longer justifies
   assert.equal(levelForRemaining(300, th), 'warning');
   assert.equal(levelForRemaining(60, th), 'urgency');
   assert.equal(levelForRemaining(0, th), 'finished');
+});
+
+test('selectActionTopics keeps only topics with at least one vote', () => {
+  const makeCard = (
+    id: string,
+    voteCount: number,
+    position: number,
+    clusterId: string | null = null,
+  ): CardRecord => ({
+    id,
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    clusterId,
+    content: `Card ${id}`,
+    authorEmail: 'a@x.com',
+    authorName: 'A',
+    authorAvatar: 'rocket',
+    position,
+    voteCount,
+    userVoted: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const makeCluster = (id: string, position: number): ClusterRecord => ({
+    id,
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    title: `Grupo ${id}`,
+    position,
+    createdBy: 'a@x.com',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const makeTarget = (
+    id: string,
+    type: 'card' | 'cluster',
+    voteCount: number,
+  ): VoteTargetRecord => ({
+    id,
+    type,
+    label: `Target ${id}`,
+    columnId: 'bugs_hotfixes',
+    cardIds: [id],
+    voteCount,
+    userVoted: false,
+  });
+
+  // Ungrouped cards: zero, one and two votes.
+  const zeroVotes = makeCard('c-zero', 0, 0);
+  const oneVote = makeCard('c-one', 1, 1);
+  const twoVotes = makeCard('c-two', 2, 2);
+
+  // A group whose member cards read voteCount 0, but the group itself got votes.
+  const groupMemberA = makeCard('g-a', 0, 3, 'cl-1');
+  const groupMemberB = makeCard('g-b', 0, 4, 'cl-1');
+  const votedGroup = makeCluster('cl-1', 0);
+
+  // A group nobody voted for.
+  const idleMember = makeCard('g-c', 0, 5, 'cl-2');
+  const idleGroup = makeCluster('cl-2', 1);
+
+  const cards = [zeroVotes, oneVote, twoVotes, groupMemberA, groupMemberB, idleMember];
+  const clusters = [votedGroup, idleGroup];
+  const voteTargets = [
+    makeTarget('c-one', 'card', 1),
+    makeTarget('c-two', 'card', 2),
+    makeTarget('cl-1', 'cluster', 2),
+  ];
+
+  const result = selectActionTopics({ cards, clusters, voteTargets });
+
+  // Ungrouped cards: zero votes excluded, 1 and 2 votes included, ranked desc.
+  assert.deepEqual(
+    result.cards.map((c) => c.id),
+    ['c-two', 'c-one'],
+  );
+  assert.equal(
+    result.cards.some((c) => c.id === 'c-zero'),
+    false,
+    'card with zero votes must be excluded',
+  );
+
+  // Grouped cards never appear individually.
+  assert.equal(
+    result.cards.some((c) => c.clusterId !== null),
+    false,
+    'grouped cards must not be listed individually',
+  );
+
+  // Only the voted group qualifies, and its total comes from the vote target.
+  assert.equal(result.clusters.length, 1);
+  assert.equal(result.clusters[0].cluster.id, 'cl-1');
+  assert.equal(result.clusters[0].voteTotal, 2);
+  assert.deepEqual(
+    result.clusters[0].members.map((c) => c.id),
+    ['g-a', 'g-b'],
+  );
+  assert.equal(
+    result.clusters.some((c) => c.cluster.id === 'cl-2'),
+    false,
+    'group with zero votes must be excluded',
+  );
+
+  // The group total is NOT the sum of member card voteCounts (which is 0).
+  const memberSum = result.clusters[0].members.reduce((s, c) => s + c.voteCount, 0);
+  assert.equal(memberSum, 0, 'member cards carry no individual votes');
+  assert.equal(result.clusters[0].voteTotal, 2, 'group total comes from the vote target');
+
+  assert.equal(result.hasVotedTopics, true);
+});
+
+test('selectActionTopics returns an empty selection when nothing was voted', () => {
+  const card: CardRecord = {
+    id: 'c-zero',
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    clusterId: null,
+    content: 'Sem votos',
+    authorEmail: 'a@x.com',
+    authorName: 'A',
+    authorAvatar: 'rocket',
+    position: 0,
+    voteCount: 0,
+    userVoted: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const member: CardRecord = { ...card, id: 'g-a', clusterId: 'cl-1', position: 1 };
+  const cluster: ClusterRecord = {
+    id: 'cl-1',
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    title: 'Grupo sem votos',
+    position: 0,
+    createdBy: 'a@x.com',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const result = selectActionTopics({
+    cards: [card, member],
+    clusters: [cluster],
+    voteTargets: [],
+  });
+
+  assert.deepEqual(result.cards, []);
+  assert.deepEqual(result.clusters, []);
+  assert.equal(result.hasVotedTopics, false);
+});
+
+test('selectActionTopics excludes a group with no vote target entry', () => {
+  const member: CardRecord = {
+    id: 'g-a',
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    clusterId: 'cl-1',
+    content: 'Membro',
+    authorEmail: 'a@x.com',
+    authorName: 'A',
+    authorAvatar: 'rocket',
+    position: 0,
+    voteCount: 0,
+    userVoted: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const cluster: ClusterRecord = {
+    id: 'cl-1',
+    roomId: 'room-1',
+    columnId: 'bugs_hotfixes',
+    title: 'Grupo',
+    position: 0,
+    createdBy: 'a@x.com',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  // voteTargets omits the group entirely (nobody voted).
+  const result = selectActionTopics({
+    cards: [member],
+    clusters: [cluster],
+    voteTargets: [],
+  });
+
+  assert.equal(result.clusters.length, 0);
+  assert.equal(result.hasVotedTopics, false);
+});
+
+const buildCard = (
+  id: string,
+  content: string,
+  position: number,
+  voteCount: number,
+  columnId = 'bugs_hotfixes',
+  clusterId: string | null = null,
+  authorEmail = 'a@x.com',
+): CardRecord => ({
+  id,
+  roomId: 'room-1',
+  columnId,
+  clusterId,
+  content,
+  authorEmail,
+  authorName: authorEmail.split('@')[0],
+  authorAvatar: 'rocket',
+  position,
+  voteCount,
+  userVoted: false,
+  createdAt: '2026-01-01T00:00:00.000Z',
+});
+
+const buildCluster = (
+  id: string,
+  title: string,
+  position: number,
+  columnId = 'bugs_hotfixes',
+): ClusterRecord => ({
+  id,
+  roomId: 'room-1',
+  columnId,
+  title,
+  position,
+  createdBy: 'a@x.com',
+  createdAt: '2026-01-01T00:00:00.000Z',
+});
+
+const buildTarget = (
+  id: string,
+  type: 'card' | 'cluster',
+  voteCount: number,
+  cardIds: string[] = [],
+  columnId = 'bugs_hotfixes',
+): VoteTargetRecord => ({
+  id,
+  type,
+  label: `Target ${id}`,
+  columnId,
+  cardIds: cardIds.length > 0 ? cardIds : [id],
+  voteCount,
+  userVoted: false,
+});
+
+const buildRoom = (): RoomMetadata => ({
+  id: 'room-1',
+  name: 'Sprint 42',
+  theme: 'deploy',
+  stage: 6,
+  facilitatorEmail: 'a@x.com',
+  previousRoomId: null,
+  streakMultiplier: 1,
+  streakReason: 'Streak 1.0x',
+  maxVotesPerUser: 3,
+  prepMinutes: 15,
+  executionMinutes: 60,
+  timerRemainingSec: 1200,
+  timerRunning: false,
+  timerUpdatedAt: 0,
+  stageStartedAt: null,
+  topicTimerTitle: null,
+  topicTimerRemainingSec: 480,
+  topicTimerRunning: false,
+  topicTimerUpdatedAt: 0,
+  activeTopicCardId: null,
+  activeTopicClusterId: null,
+  bossHp: 0,
+  bossMaxHp: 100,
+  bossDefeated: true,
+  xpEarned: 320,
+  alertConfig: {
+    soundEnabled: true,
+    stageBudgetAlertsEnabled: true,
+    thresholds: { warningSec: 300, urgencySec: 60, finishedSec: 0 },
+  },
+  timerAlertLevel: 'none',
+  topicAlertLevel: 'none',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  closedAt: null,
+});
+
+test('resolveVoteTotals gives grouped cards their group total and keeps loose cards', () => {
+  const cards = [
+    buildCard('m1', 'aaa', 0, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('m2', 'bbb', 1, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('loose-voted', 'card solto votado', 2, 2),
+    buildCard('loose-legacy', 'card solto sem alvo', 3, 1),
+  ];
+  const voteTargets = [
+    buildTarget('cl-1', 'cluster', 3, ['m1', 'm2']),
+    buildTarget('loose-voted', 'card', 2),
+  ];
+
+  const { cardTotals, clusterTotals } = resolveVoteTotals({ cards, voteTargets });
+
+  // Members inherit the group total instead of their persisted zero.
+  assert.equal(cardTotals.get('m1'), 3);
+  assert.equal(cardTotals.get('m2'), 3);
+  assert.equal(clusterTotals.get('cl-1'), 3);
+  assert.equal(clusterTotals.has('m1'), false, 'member cards are not groups');
+
+  // Loose card reads its own target total.
+  assert.equal(cardTotals.get('loose-voted'), 2);
+
+  // A loose card without a target falls back to its persisted count.
+  assert.equal(cardTotals.get('loose-legacy'), 1);
+});
+
+test('resolveVoteTotals keeps a group total separate from loose card totals', () => {
+  const cards = [
+    buildCard('m1', 'membro', 0, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('loose', 'solto', 1, 1),
+  ];
+  const voteTargets = [
+    buildTarget('cl-1', 'cluster', 1, ['m1']),
+    buildTarget('loose', 'card', 1),
+  ];
+
+  const { cardTotals, clusterTotals } = resolveVoteTotals({ cards, voteTargets });
+
+  assert.equal(clusterTotals.size, 1);
+  assert.equal(clusterTotals.get('cl-1'), 1);
+  // Same numeric value, but the entries stay independent.
+  assert.equal(cardTotals.get('m1'), 1);
+  assert.equal(cardTotals.get('loose'), 1);
+});
+
+test('markdown report renders a group once with its own total and nested members', () => {
+  const cards = [
+    buildCard('m1', 'aaa', 0, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('m2', 'bbb', 1, 0, 'bugs_hotfixes', 'cl-1'),
+  ];
+  const clusters = [buildCluster('cl-1', 'Grupo Temático #1', 0)];
+  const voteTargets = [buildTarget('cl-1', 'cluster', 1, ['m1', 'm2'])];
+
+  const md = generateMarkdownReport({
+    room: buildRoom(),
+    participants: [],
+    cards,
+    clusters,
+    actions: [],
+    kudos: [],
+    roti: [],
+    badges: [],
+    voteTargets,
+  });
+
+  assert.match(md, /^- \(1 voto\) \[Grupo Temático #1\]$/m);
+  assert.match(md, /^ {2}- aaa$/m);
+  assert.match(md, /^ {2}- bbb$/m);
+  // Members are never listed as their own zero-vote topics.
+  assert.doesNotMatch(md, /^- \(0 votos\) aaa$/m);
+  assert.doesNotMatch(md, /^- \(0 votos\) bbb$/m);
+});
+
+test('markdown report orders groups and loose cards by total, descending', () => {
+  const cards = [
+    buildCard('m1', 'membro do grupo', 0, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('loose', 'card solto mais votado', 1, 3),
+  ];
+  const clusters = [buildCluster('cl-1', 'Grupo Um Voto', 0)];
+  const voteTargets = [
+    buildTarget('cl-1', 'cluster', 1, ['m1']),
+    buildTarget('loose', 'card', 3),
+  ];
+
+  const md = generateMarkdownReport({
+    room: buildRoom(),
+    participants: [],
+    cards,
+    clusters,
+    actions: [],
+    kudos: [],
+    roti: [],
+    badges: [],
+    voteTargets,
+  });
+
+  const looseIndex = md.indexOf('- (3 votos) card solto mais votado');
+  const groupIndex = md.indexOf('- (1 voto) [Grupo Um Voto]');
+  assert.ok(looseIndex >= 0, 'loose card topic must be present');
+  assert.ok(groupIndex >= 0, 'group topic must be present');
+  assert.ok(
+    looseIndex < groupIndex,
+    'higher-voted loose card must come before the group',
+  );
+});
+
+test('sortCardsByPriority uses the resolved group total when provided', () => {
+  const cards = [
+    buildCard('m1', 'membro do grupo', 0, 0, 'bugs_hotfixes', 'cl-1'),
+    buildCard('loose', 'card solto', 1, 2),
+  ];
+  const voteTargets = [
+    buildTarget('cl-1', 'cluster', 5, ['m1']),
+    buildTarget('loose', 'card', 2),
+  ];
+  const { cardTotals } = resolveVoteTotals({ cards, voteTargets });
+
+  const sorted = sortCardsByPriority(cards, cardTotals);
+  assert.equal(
+    sorted[0].id,
+    'm1',
+    'grouped card must sort by its group total, not its zeroed voteCount',
+  );
+
+  // Without totals the legacy behaviour is preserved.
+  const legacySorted = sortCardsByPriority(cards);
+  assert.equal(legacySorted[0].id, 'loose');
+});
+
+test('architect badge goes to the most voted group over a loose card', () => {
+  const cards = [
+    buildCard('m1', 'membro 1', 0, 0, 'bugs_hotfixes', 'cl-1', 'group-author@x.com'),
+    buildCard('m2', 'membro 2', 1, 0, 'bugs_hotfixes', 'cl-1', 'other@x.com'),
+    buildCard('loose', 'card solto', 2, 2, 'bugs_hotfixes', null, 'loose-author@x.com'),
+  ];
+  const clusters = [buildCluster('cl-1', 'Grupo Vencedor', 0)];
+  const voteTargets = [
+    buildTarget('cl-1', 'cluster', 4, ['m1', 'm2']),
+    buildTarget('loose', 'card', 2),
+  ];
+
+  const badges = computeCooperativeBadges({
+    cards,
+    clusters,
+    kudos: [],
+    actions: [],
+    participants: [],
+    voteTargets,
+  });
+
+  const architect = badges.find((b) => b.id === 'architect');
+  assert.ok(architect);
+  assert.equal(architect.winnerEmail, 'group-author@x.com');
+  assert.equal(architect.metricLabel, '4 votos');
 });
