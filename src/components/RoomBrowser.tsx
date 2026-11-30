@@ -11,6 +11,7 @@ import {
   Sun,
   Swords,
   Trash2,
+  UserRound,
   Users,
 } from 'lucide-react';
 import { RETRO_THEMES } from '../shared/retroThemes';
@@ -380,6 +381,7 @@ export function RoomBrowser({
             <div className="space-y-3">
               {rooms.map((r) => {
                 const cfg = RETRO_THEMES[r.theme];
+                const isFacilitator = r.facilitatorEmail === user.email;
                 return (
                   <div
                     key={r.id}
@@ -410,6 +412,24 @@ export function RoomBrowser({
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
                           <span className={cfg.accentText}>{cfg.name}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className="inline-flex items-center gap-1 min-w-0"
+                            title={`Facilitador: ${r.facilitatorEmail}`}
+                            aria-label={`Facilitador: ${r.facilitatorEmail}`}
+                          >
+                            <UserRound size={12} className="shrink-0" />
+                            <span className="truncate">
+                              Facilitador:{' '}
+                              {isFacilitator ? (
+                                <span className="font-semibold text-zinc-700 dark:text-zinc-200">
+                                  você
+                                </span>
+                              ) : (
+                                r.facilitatorEmail
+                              )}
+                            </span>
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span>{r.closedAt ? 'Somente leitura' : `Etapa ${r.stage}/6`}</span>
                           <span aria-hidden="true">·</span>
@@ -450,7 +470,7 @@ export function RoomBrowser({
                         <span>{copiedRoomId === r.id ? 'Copiado' : 'Convidar'}</span>
                       </button>
 
-                      {r.facilitatorEmail === user.email && (
+                      {isFacilitator && (
                         <button
                           type="button"
                           disabled={deletingRoomId === r.id}
