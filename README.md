@@ -353,3 +353,121 @@ O servidor de produção escuta apenas em `127.0.0.1`; o JWT de sessão não é 
 - **Causa mais comum:** O front-end foi iniciado isoladamente com `vite` ou `npm run preview`, que servem apenas arquivos estáticos sem as rotas `/api/*` e WebSockets `/ws` do Express.
 - **Solução:** Em desenvolvimento, inicie pelo servidor unificado usando `npm run dev`. Em produção, use o serviço systemd e o proxy Nginx documentados em [deploy/README.md](./deploy/README.md); o Node escuta apenas em `127.0.0.1:3000`, que não deve ser exposta publicamente.
 - **Domínio corporativo:** Se `ALLOWED_DOMAIN` estiver configurado (ex.: `luizalabs.com`), utilize um e-mail desse domínio; no modo `DEV_MOCK_AUTH=true`, os perfis rápidos de teste adaptam-se automaticamente ao domínio configurado.
+
+---
+
+## Análise de Escalabilidade
+
+> Diagnóstico arquitetural realizado em **30/11/2026**. As conclusões abaixo vêm de leitura estática do código e inspeção da infraestrutura de produção — **não** de teste de carga. Onde há estimativa, ela está marcada como tal.
+
+### Veredito
+
+**Escala verticalmente para uso interno de um time: sim. Escala horizontalmente (múltiplas réplicas): não** — três decisões arquiteturais bloqueiam.
+
+O ponto forte do projeto é a **higiene operacional** (releases imutáveis, troca de symlink, auto-rollback, backup pré-deploy). O limitante é o **modelo de execução**: tudo assume "um processo, uma máquina, memória compartilhada".
+
+### Arquitetura atual
+
+| Camada | Realidade |
+| :--- | :--- |
+| Processo | 1 Node 22, single-threaded, systemd `Restart=always` |
+| VM | 4 vCPU, 7.8 GB RAM, 31 GB livres, sem swap |
+| Banco | SQLite via `node:sqlite` **`DatabaseSync` (síncrono)**, WAL, `busy_timeout=5000` |
+| Estado em memória | `roomClients`, `websocketTickets`, `oauthStates` |
+| Sessão | JWT stateless (`jose`) — único componente realmente stateless |
+| Proxy | Nginx + Let's Encrypt, `proxy_buffering off`, upgrade WS |
+
+### O que já está bem resolvido
+
+1. **Sessões stateless** — JWT assinado; a autenticação escala trivialmente.
+2. **Broadcast com escopo de sala** — não há fan-out global para todas as conexões.
+3. **Tickets WebSocket com TTL e teto** — validade de 30s e limite de 5000 pendentes.
+4. **Índices corretos** — `idx_votos_target`, `idx_votos_sala_email`, `idx_cards_sala`, `idx_participantes_sala`.
+5. **Deploy atômico com rollback automático** — troca de symlink e reversão se `/api/health` não responder em 20s.
+6. **Segredos fora do repositório** — `.env` excluído tanto do rsync quanto do `tar` de release.
+
+### Bloqueadores de escala (P0)
+
+#### 1. Broadcast N+1 — o gargalo mais grave
+
+`broadcastRoomSnapshot` (`server/wsManager.ts`) recalcula o snapshot **completo da sala uma vez por cliente conectado**:
+
+```ts
+for (const client of clients) {
+  const snapshot = getRoomSnapshot(roomId, client.user.email); // ~16 prepared statements
+  client.ws.send(JSON.stringify({ type: 'room:state', payload: snapshot }));
+}
+```
+
+`getRoomSnapshot` executa **~16 queries**. Com 10 pessoas na sala, **um único broadcast = 160 queries síncronas**. Existem **22 pontos de chamada** de `broadcastRoomSnapshot` no `wsManager.ts` — cada card movido, cada voto e cada mudança de presença dispara esse custo.
+
+Complexidade efetiva por interação: `O(clientes × 16)` queries **bloqueantes**.
+
+#### 2. `DatabaseSync` bloqueia o event loop
+
+Não é assíncrono. Cada query trava o processo inteiro — incluindo os WebSockets de **todas as outras salas**. Combinado com o N+1 acima, uma sala movimentada degrada a latência de todas as demais.
+
+#### 3. Estado em memória impede réplica
+
+| Estado | Consequência com 2 instâncias |
+| :--- | :--- |
+| `websocketTickets` | Instância B rejeita com 401 um ticket emitido por A |
+| `roomClients` | Broadcast de A não alcança clientes de B |
+| `setInterval(runTimerAlertPass, 2000)` | **Alertas duplicados** — cada processo dispara os seus |
+| `UPDATE participantes SET connected = 0` no boot | Subir B marca todos offline, mesmo com A segurando sockets vivos |
+
+O último item é o mais pernicioso: a própria inicialização do banco assume que existe **exatamente um** processo.
+
+### Degradações (P1/P2)
+
+| # | Problema | Evidência | Impacto |
+| :--- | :--- | :--- | :--- |
+| 1 | **Zero observabilidade** | Nenhum log estruturado, métrica ou tracing no servidor | Impossível saber quantos usuários cabem — hoje é estimativa |
+| 2 | **Sem graceful shutdown** | Nenhum handler de `SIGTERM`/`SIGINT` | `systemctl restart` corta todos os WebSockets abruptamente |
+| 3 | **`DEV_MOCK_AUTH` fail-open** | `server/config.ts` — default `true` (`!== 'false'`) | Se o `.env` faltar/errar em produção, qualquer e-mail do domínio entra sem OAuth |
+| 4 | **Sem rate limit** | Nenhum em `/api/auth/*` | Brute force / spam de tickets (mitigado apenas pelo teto de 5000) |
+| 5 | **Sem `trust proxy`** | `server.ts` não configura | Logs e rate-limit futuros veriam o IP do nginx |
+| 6 | **`X-Powered-By: Express` exposto** | Confirmado nos headers públicos | Fingerprint desnecessário |
+| 7 | **Reconnect sem jitter** | `src/hooks/useRetroSocket.ts` — backoff linear `min(5000, 600 × attempt)` | Após um restart, todos os clientes reconectam em sincronia (thundering herd) |
+| 8 | **`listRooms` sem paginação** | `server/services/roomService.ts` — `SELECT *` sem `LIMIT` | OK com centenas de salas; degrada com dezenas de milhares |
+| 9 | **`JWT_SECRET` com fallback aleatório** | `server/config.ts` | Se ausente, cada restart invalida sessões — e réplicas divergiriam |
+| 10 | **`@google/genai` e `GEMINI_API_KEY` não usados** | Nenhuma referência no código | Dependência morta e superfície de segredo desnecessária |
+
+### Capacidade estimada
+
+*Estimativa por análise estática, não medida.*
+
+| Cenário | Estimativa | Limitante |
+| :--- | :--- | :--- |
+| 1 sala, 8 pessoas | Confortável | — |
+| 20 salas, ~80 conexões | Provavelmente OK, latência perceptível em picos | N+1 × `DatabaseSync` |
+| 50+ salas, 200+ conexões | Degradação superlinear | Event loop saturado |
+| Múltiplas réplicas | **Não funciona** | Estado em memória |
+
+Para uma ferramenta interna de retrospectiva, **o teto realista atual provavelmente já cobre o uso**. O risco não é imediato — é não haver instrumentação para saber quando o limite se aproxima.
+
+### Roadmap priorizado
+
+**Etapa 1 — alto ganho, esforço baixo (≈2-3 dias)**
+1. **Eliminar o N+1** — calcular o snapshot **uma vez** por broadcast e aplicar a redação por viewer. Ganho esperado de ~10× menos queries. *(maior ROI do projeto)*
+2. **`DEV_MOCK_AUTH` fail-closed** — default `false`, opt-in explícito.
+3. **Graceful shutdown** — `SIGTERM` → fechar WSS, drenar, `server.close()`.
+4. **Rate limit** em `/api/auth/*` (`express-rate-limit`).
+5. **Logs estruturados + endpoint de métricas** com contadores de salas, conexões e latência de broadcast.
+
+**Etapa 2 — decidir o caminho com dado**
+6. **Teste de carga (k6)** simulando N salas × M clientes para substituir as estimativas por números reais.
+7. **Jitter no reconnect** — backoff exponencial com aleatoriedade.
+8. **Remover `X-Powered-By`**, adicionar `helmet`, configurar `trust proxy`.
+
+**Etapa 3 — somente se a medição exigir escala horizontal**
+9. **Redis** para `roomClients` (pub/sub), `websocketTickets` e `oauthStates`.
+10. **Postgres** (ou driver assíncrono) no lugar de `DatabaseSync`.
+11. **Leader election** para o loop de alertas, ou movê-lo para um worker único.
+12. Remover o `UPDATE participantes SET connected = 0` do boot — trocar por reconciliação via presença.
+
+### Recomendação
+
+**Não escalar horizontalmente agora.** O custo é alto (Redis + Postgres + leader election + reescrita do broadcast) e o benefício é hipotético para um time interno.
+
+O melhor custo-benefício é executar a **Etapa 1** e um **teste de carga** para descobrir o teto real — o que provavelmente multiplica a capacidade atual por 5-10× sem mudar a arquitetura. A migração para Redis/Postgres deve ser **acionada por medição**, não por precaução. Hoje esse dado não existe, e esse é o maior gap: não é que o sistema não escale — é que não há como saber quando ele está no limite.
