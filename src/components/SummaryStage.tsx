@@ -259,10 +259,10 @@ export function SummaryStage({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-                Exportação Dev-Ready
+                Relatório para compartilhar
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Formato pronto para colar no GitHub Issues, Notion ou Jira.
+                Copie ou baixe o relatório da sessão para colar onde precisar.
               </p>
             </div>
 
@@ -273,7 +273,7 @@ export function SummaryStage({
                 className={`py-2 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${theme.accentBg}`}
               >
                 {copied ? <Check size={14} /> : <Copy size={14} />}
-                <span>{copied ? 'Copiado!' : 'Copiar Markdown'}</span>
+                <span>{copied ? 'Copiado!' : 'Copiar relatório'}</span>
               </button>
               <button
                 type="button"
@@ -303,7 +303,7 @@ export function SummaryStage({
 
           <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
             <Download size={12} />
-            <span>Dados persistidos localmente em SQLite 3 (data/retrospective.db).</span>
+            <span>Relatório salvo automaticamente.</span>
           </div>
         </section>
       </div>

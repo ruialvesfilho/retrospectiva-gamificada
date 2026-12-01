@@ -76,7 +76,7 @@ export function RoomBrowser({
     e.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError('Informe o nome da Sprint / Sala.');
+      setError('Dê um nome para a retrospectiva.');
       return;
     }
     setCreating(true);
@@ -96,12 +96,12 @@ export function RoomBrowser({
       });
       const data = (await res.json()) as { room?: { id: string }; error?: string };
       if (!res.ok || !data.room) {
-        setError(data.error || 'Erro ao criar sala.');
+        setError(data.error || 'Não foi possível criar a retrospectiva.');
         return;
       }
       onEnterRoom(data.room.id);
     } catch {
-      setError('Falha ao conectar com o servidor.');
+      setError('Não foi possível conectar. Tente novamente.');
     } finally {
       setCreating(false);
     }
@@ -109,7 +109,7 @@ export function RoomBrowser({
 
   const handleDeleteRoom = async (room: RoomSummary) => {
     const confirmed = window.confirm(
-      `Excluir a sala "${room.name}" e todos os seus registros? Esta ação não pode ser desfeita.`,
+      `Excluir a retrospectiva "${room.name}" e todo o seu conteúdo? Esta ação não pode ser desfeita.`,
     );
     if (!confirmed) return;
 
@@ -191,10 +191,10 @@ export function RoomBrowser({
         <section className="lg:col-span-5 bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-white/[0.08] rounded-xl p-6 self-start">
           <div className="mb-5">
             <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-              Nova Sala de Retrospectiva
+              Nova retrospectiva
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-              Escolha o tema da missão e vincule a sprint anterior para ativar o Combo de XP.
+              Escolha o estilo visual. Se quiser, vincule a retrospectiva anterior para acompanhar a evolução do time.
             </p>
           </div>
 
@@ -204,7 +204,7 @@ export function RoomBrowser({
                 htmlFor="room-name"
                 className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
               >
-                Nome da Sprint / Sala
+                Nome da retrospectiva
               </label>
               <input
                 id="room-name"
@@ -219,7 +219,7 @@ export function RoomBrowser({
 
             <div>
               <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                Tema da Missão
+                Estilo visual
               </span>
               <div className="grid grid-cols-2 gap-2.5">
                 {(Object.keys(RETRO_THEMES) as ThemeId[]).map((id) => {
@@ -282,7 +282,7 @@ export function RoomBrowser({
                   htmlFor="prev-sprint"
                   className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                 >
-                  Vincular Sprint Anterior (Streak)
+                  Vincular retrospectiva anterior
                 </label>
                 <select
                   id="prev-sprint"
@@ -290,7 +290,7 @@ export function RoomBrowser({
                   onChange={(e) => setPreviousRoomId(e.target.value)}
                   className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
                 >
-                  <option value="">Sem vínculo (1.0x)</option>
+                  <option value="">Não vincular</option>
                   {rooms.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name} ({r.completedActionCount}/{r.actionCount} ações)
@@ -304,7 +304,7 @@ export function RoomBrowser({
                   htmlFor="votes-limit"
                   className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                 >
-                  Votos por Participante
+                  Votos por pessoa
                 </label>
                 <select
                   id="votes-limit"
@@ -331,7 +331,7 @@ export function RoomBrowser({
               className={`w-full py-2.5 px-4 rounded-lg disabled:opacity-60 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${selectedTheme.accentBg}`}
             >
               <Plus size={16} />
-              <span>{creating ? 'Criando sala...' : 'Criar Sala & Iniciar Missão'}</span>
+              <span>{creating ? 'Criando retrospectiva...' : 'Criar retrospectiva'}</span>
             </button>
           </form>
         </section>
@@ -341,10 +341,10 @@ export function RoomBrowser({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                Salas Ativas & Histórico no SQLite
+                Suas retrospectivas
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Entre em uma retrospectiva em andamento ou revise ações passadas.
+                Retome uma sessão em andamento ou consulte o histórico do time.
               </p>
             </div>
             <button
@@ -375,7 +375,7 @@ export function RoomBrowser({
             </div>
           ) : rooms.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-300 dark:border-white/15 p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
-              Nenhuma sala registrada ainda. Crie a primeira retrospectiva ao lado.
+              Nenhuma retrospectiva registrada ainda. Crie a primeira ao lado.
             </div>
           ) : (
             <div className="space-y-3">
@@ -440,16 +440,18 @@ export function RoomBrowser({
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
                             <Swords size={12} />
-                            {r.bossDefeated ? 'Boss derrotado' : `Boss ${r.bossHp}/${r.bossMaxHp} HP`}
+                            {r.bossDefeated
+                              ? 'Meta atingida'
+                              : `Energia da sessão ${Math.round((r.bossHp / Math.max(1, r.bossMaxHp)) * 100)}%`}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
                             <Flame size={12} className={r.streakMultiplier > 1 ? 'text-amber-500' : ''} />
-                            {r.streakMultiplier.toFixed(1)}x XP
+                            {r.streakMultiplier > 1 ? `${r.streakMultiplier.toFixed(1)}x combo` : 'Sem combo'}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>
-                            Ações {r.completedActionCount}/{r.actionCount}
+                            Ações {r.completedActionCount} de {r.actionCount}
                           </span>
                         </div>
                       </div>
@@ -488,7 +490,7 @@ export function RoomBrowser({
                         onClick={() => onEnterRoom(r.id)}
                         className={`py-2 px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${cfg.accentBg}`}
                       >
-                        <span>{r.closedAt ? 'Ver Resumo' : 'Entrar na Sala'}</span>
+                        <span>{r.closedAt ? 'Ver resumo' : 'Entrar'}</span>
                         <ArrowRight size={14} />
                       </button>
                     </div>

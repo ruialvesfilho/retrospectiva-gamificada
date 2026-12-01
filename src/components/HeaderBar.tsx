@@ -154,7 +154,7 @@ export function HeaderBar({
               <PacingIndicator pacing={pacing.pacing} deltaSec={pacing.deltaSec} />
               <span aria-hidden="true">·</span>
               <span className={connectionState === 'connected' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}>
-                {connectionState === 'connected' ? 'WS Sincronizado' : 'Reconectando...'}
+                {connectionState === 'connected' ? 'Sincronizado' : 'Reconectando...'}
               </span>
             </div>
           </div>

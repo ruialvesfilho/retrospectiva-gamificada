@@ -460,7 +460,7 @@ export const STAGES: StageDefinition[] = [
     title: 'Coleta de Percepções (Escrita Silenciosa)',
     durationMin: 10,
     facilitationTip:
-      'Mantenha o foco individual: cards de colegas ficam criptografados no servidor até a etapa de Leitura para evitar viés de ancoragem.',
+      'Mantenha o foco individual: as percepções dos colegas ficam ocultas até a etapa de Leitura para evitar viés de ancoragem.',
   },
   {
     number: 3,
@@ -468,7 +468,7 @@ export const STAGES: StageDefinition[] = [
     title: 'Leitura e Agrupamento por Afinidade',
     durationMin: 10,
     facilitationTip:
-      'Arraste cards similares uns sobre os outros para formar clusters temáticos e renomeie o grupo antes da votação.',
+      'Junte ideias parecidas arrastando uma sobre a outra para formar grupos temáticos e renomeie o grupo antes da votação.',
   },
   {
     number: 4,

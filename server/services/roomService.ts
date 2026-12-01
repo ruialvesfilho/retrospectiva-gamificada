@@ -150,7 +150,7 @@ export function createRoom(
   const now = new Date().toISOString();
   const cleanName = params.name.trim();
   if (!cleanName) {
-    throw new Error('Informe o nome da Sprint / Sala.');
+    throw new Error('Dê um nome para a retrospectiva.');
   }
   const validTheme: ThemeId = params.theme in RETRO_THEMES ? params.theme : 'deploy';
   const maxVotes = Math.min(10, Math.max(1, Number(params.maxVotesPerUser || 3)));

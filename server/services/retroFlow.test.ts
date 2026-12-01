@@ -170,7 +170,7 @@ test('room creation rejects blank names', () => {
   const db = makeTempDb();
   assert.throws(
     () => createRoom({ name: '   ', theme: 'deploy', facilitator: alice }, db),
-    /Informe o nome da Sprint/,
+    /Dê um nome para a retrospectiva/,
   );
   const count = (db.prepare('SELECT COUNT(*) AS c FROM salas').get() as { c: number }).c;
   assert.equal(count, 1, 'only the seeded history room should exist');

@@ -32,7 +32,7 @@ roomRouter.post('/', (req: AuthenticatedRequest, res) => {
   };
 
   if (!name || !name.trim()) {
-    res.status(400).json({ error: 'Informe o nome da Sprint / Sala.' });
+    res.status(400).json({ error: 'Dê um nome para a retrospectiva.' });
     return;
   }
 

@@ -101,17 +101,21 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
       if (!res.ok || !data?.token || !data?.user) {
         if (!data) {
           setError(
-            `Servidor de autenticação indisponível (HTTP ${res.status}). Verifique se o back-end foi iniciado com "npm run dev" ou "npm start".`,
+            config.devMockAuth
+              ? `Servidor de autenticação indisponível (HTTP ${res.status}). Verifique se o back-end foi iniciado com "npm run dev" ou "npm start".`
+              : 'Não foi possível entrar agora. Tente novamente em instantes.',
           );
           return;
         }
-        setError(data.error || 'Falha na autenticação corporativa.');
+        setError(data.error || 'Não foi possível entrar. Verifique seus dados e tente novamente.');
         return;
       }
       onAuthenticated(data.token, data.user);
     } catch {
       setError(
-        'Erro de conexão com o servidor de autenticação. Certifique-se de rodar "npm run dev" (ou "npm start" em produção) na porta configurada.',
+        config.devMockAuth
+          ? 'Erro de conexão com o servidor de autenticação. Certifique-se de rodar "npm run dev" (ou "npm start" em produção) na porta configurada.'
+          : 'Sem conexão com o serviço de acesso. Verifique sua internet e tente novamente.',
       );
     } finally {
       setSubmitting(false);
@@ -125,13 +129,17 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
       const res = await fetch(`/api/auth/google/url?redirectUri=${encodeURIComponent(redirectUri)}`);
       const data = await safeParseJson<{ url?: string; state?: string; error?: string }>(res);
       if (!res.ok || !data?.url || !data.state) {
-        setError(data?.error || `Google OAuth não configurado (HTTP ${res.status}).`);
+        setError(
+          config.devMockAuth
+            ? data?.error || `Google OAuth não configurado (HTTP ${res.status}).`
+            : 'Não foi possível iniciar o acesso com Google. Tente novamente.',
+        );
         return;
       }
       window.sessionStorage.setItem('google_oauth_state', data.state);
       window.location.assign(data.url);
     } catch {
-      setError('Não foi possível iniciar o fluxo Google OAuth.');
+      setError('Não foi possível iniciar o acesso com Google. Tente novamente.');
     }
   };
 
@@ -167,38 +175,39 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
           <section className="lg:col-span-6 space-y-5">
             <div className="text-xs font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
               <ShieldCheck size={14} />
-              <span>Acesso corporativo verificado · SQLite WAL + WebSockets</span>
+              <span>Acesso seguro com sua conta corporativa</span>
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 leading-tight text-balance">
-              Sprint Retrospectives em tempo real para times de engenharia.
+              Retrospectivas que terminam com um plano de ação.
             </h1>
 
             <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-lg">
-              Conduza rituais de 60 minutos com escrita silenciosa criptografada no servidor,
-              agrupamento colaborativo via drag-and-drop, votação anônima e derrota do Boss da Sprint.
+              Seis etapas guiadas em 60 minutos: cada pessoa escreve suas percepções em silêncio,
+              o time agrupa as ideias parecidas, todos votam nas prioridades e a sessão termina
+              com ações concretas e responsáveis definidos.
             </p>
 
             <div className="pt-2 border-t border-zinc-200 dark:border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
-              <span>6 etapas sincronizadas</span>
+              <span>6 etapas guiadas</span>
               <span aria-hidden="true">·</span>
-              <span>6 temas dev-friendly</span>
+              <span>6 estilos visuais</span>
               <span aria-hidden="true">·</span>
-              <span>Exportação Markdown</span>
+              <span>relatório pronto para compartilhar</span>
             </div>
           </section>
 
           <section className="lg:col-span-6 bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-white/[0.08] rounded-xl p-6 sm:p-8 shadow-sm">
             <div className="mb-6">
               <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-                Entrada Corporativa
+                Entrar
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                Somente contas <span className="font-mono text-zinc-700 dark:text-zinc-300">@{config.allowedDomain}</span> recebem sessão JWT.
+                Use seu e-mail corporativo <span className="font-mono text-zinc-700 dark:text-zinc-300">@{config.allowedDomain}</span> para acessar.
               </p>
             </div>
 
-            {backendUnreachable && (
+            {backendUnreachable && config.devMockAuth && (
               <div
                 role="alert"
                 className="mb-4 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300"
@@ -207,12 +216,21 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
               </div>
             )}
 
+            {backendUnreachable && !config.devMockAuth && (
+              <div
+                role="alert"
+                className="mb-4 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300"
+              >
+                Não foi possível conectar ao serviço de acesso. Verifique sua conexão e tente novamente.
+              </div>
+            )}
+
             {!config.devMockAuth && !config.googleEnabled && !backendUnreachable && (
               <div
                 role="alert"
                 className="mb-4 p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300"
               >
-                Nenhum método de autenticação configurado. Ative <span className="font-mono">DEV_MOCK_AUTH=true</span> ou configure <span className="font-mono">GOOGLE_CLIENT_ID</span> e <span className="font-mono">GOOGLE_CLIENT_SECRET</span> no <span className="font-mono">.env</span>.
+                O acesso não está disponível no momento. Procure o responsável pela plataforma na sua organização.
               </div>
             )}
 
@@ -229,7 +247,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                 {config.devMockAuth && (
                   <div className="my-4 flex items-center gap-3 text-xs text-zinc-400">
                     <span className="h-px flex-1 bg-zinc-200 dark:bg-white/10" />
-                    <span>ou acesso rápido DEV_MOCK_AUTH</span>
+                    <span>ou explore com um perfil de demonstração</span>
                     <span className="h-px flex-1 bg-zinc-200 dark:bg-white/10" />
                   </div>
                 )}
@@ -240,7 +258,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
               <form onSubmit={handleMockLogin} className="space-y-4">
                 <div>
                   <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
-                    Perfis rápidos para teste
+                    Perfis de demonstração
                   </span>
                   <div className="grid grid-cols-3 gap-2">
                     {demoPersonas.map((persona) => {
@@ -256,8 +274,8 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                             setError(null);
                           }}
                           className={`py-2 px-2.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap truncate ${active
-                              ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                              : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                            ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                             }`}
                         >
                           {persona.label}
@@ -290,7 +308,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                     htmlFor="display-name"
                     className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
                   >
-                    Nome de exibição
+                    Como quer ser chamado
                   </label>
                   <input
                     id="display-name"
@@ -305,7 +323,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
 
                 <div>
                   <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                    Avatar Tech / Geek
+                    Escolha seu avatar
                   </span>
                   <div className="grid grid-cols-4 gap-2">
                     {AVATAR_OPTIONS.map((opt) => {
@@ -318,8 +336,8 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                           aria-label={`Selecionar avatar ${opt.label}`}
                           aria-pressed={selected}
                           className={`p-2 rounded-lg border flex flex-col items-center gap-1.5 transition-colors ${selected
-                              ? 'border-emerald-500 bg-emerald-500/10'
-                              : 'border-zinc-200 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-zinc-800/60'
+                            ? 'border-emerald-500 bg-emerald-500/10'
+                            : 'border-zinc-200 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-zinc-800/60'
                             }`}
                         >
                           <AvatarIcon avatar={opt.id} size="sm" />
@@ -346,7 +364,7 @@ export function AuthScreen({ darkMode, onToggleTheme, onAuthenticated }: AuthScr
                   disabled={submitting}
                   className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                 >
-                  <span>{submitting ? 'Autenticando...' : 'Entrar na Plataforma'}</span>
+                  <span>{submitting ? 'Entrando...' : 'Entrar'}</span>
                   <ArrowRight size={16} />
                 </button>
               </form>
