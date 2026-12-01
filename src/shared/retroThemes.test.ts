@@ -22,14 +22,14 @@ test('every ThemeId has exactly one configuration and vice versa', () => {
     }
 });
 
-test('every theme declares a banner, alt text and 3-4 columns with unique ids', () => {
+test('every theme declares a banner, alt text and 2-4 columns with unique ids', () => {
     for (const id of THEME_IDS) {
         const theme = RETRO_THEMES[id];
         assert.ok(theme.bannerImage.trim().length > 0, `${id} bannerImage empty`);
         assert.ok(theme.bannerAlt.trim().length > 0, `${id} bannerAlt empty`);
         assert.ok(
-            theme.columns.length === 3 || theme.columns.length === 4,
-            `${id} has ${theme.columns.length} columns, expected 3 or 4`,
+            theme.columns.length >= 2 && theme.columns.length <= 4,
+            `${id} has ${theme.columns.length} columns, expected 2 to 4`,
         );
         const ids = theme.columns.map((c) => c.id);
         assert.equal(new Set(ids).size, ids.length, `${id} has duplicate column ids`);
@@ -38,6 +38,18 @@ test('every theme declares a banner, alt text and 3-4 columns with unique ids', 
             assert.ok(col.title.trim().length > 0, `${id}/${col.id} empty title`);
         }
     }
+});
+
+test('classic theme has exactly two columns and no action_plan column', () => {
+    const classic = RETRO_THEMES.classic;
+    assert.equal(classic.columns.length, 2, 'classic must have exactly 2 columns');
+    const ids = classic.columns.map((c) => c.id);
+    assert.deepEqual(ids, ['went_well', 'improve']);
+    assert.equal(
+        ids.includes('action_plan'),
+        false,
+        'classic must not expose the action_plan column',
+    );
 });
 
 test('getThemeStageDefinition always returns 6 stages with global durations', () => {

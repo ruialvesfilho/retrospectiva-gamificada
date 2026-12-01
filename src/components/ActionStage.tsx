@@ -453,7 +453,7 @@ export function ActionStage({
           <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                Plano de Ação ({actions.length})
+                🎯 Plano de Ação ({actions.length})
               </h3>
               <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
                 {actions.filter((a) => a.completed).length}/{actions.length} concluídas

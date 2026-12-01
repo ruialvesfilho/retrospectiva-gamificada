@@ -661,7 +661,7 @@ export function generateMarkdownReport(params: {
     `- **Boss da Sprint:** ${theme.bossName} (${params.room.bossDefeated ? 'Derrotado' : `${params.room.bossHp}/${params.room.bossMaxHp} HP`})`,
     `- **ROTI Médio:** ${avgRoti} / 5.0 (${params.roti.length} ${params.roti.length === 1 ? 'avaliação' : 'avaliações'})`,
     ``,
-    `## Plano de Ação`,
+    `## Plano de Ação 🎯`,
     ``,
   ];
 

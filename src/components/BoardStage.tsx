@@ -106,8 +106,8 @@ function DraggableCard({
       style={style}
       data-testid={`retro-card-${card.id}`}
       className={`rounded-lg border p-3.5 transition-colors bg-white dark:bg-zinc-950/90 ${isOver
-          ? 'border-emerald-500 ring-2 ring-emerald-500/30'
-          : 'border-zinc-200 dark:border-white/10'
+        ? 'border-emerald-500 ring-2 ring-emerald-500/30'
+        : 'border-zinc-200 dark:border-white/10'
         } ${isDragging ? 'opacity-40' : ''}`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -238,8 +238,16 @@ export function BoardStage({
   );
 
   const canDrag = stage === 3;
+  const columnCount = theme.columns.length;
   const colsGridClass =
-    theme.columns.length === 4 ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4' : 'grid-cols-1 md:grid-cols-3';
+    columnCount >= 4
+      ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
+      : columnCount === 3
+        ? 'grid-cols-1 md:grid-cols-3'
+        : 'grid-cols-1 md:grid-cols-2';
+  // A two-column board is narrower by design, so it is centered instead of
+  // stretching the cards across the full width of wide screens.
+  const colsWrapperClass = columnCount === 2 ? 'mx-auto w-full max-w-4xl' : '';
 
   const handleSubmitDraft = (columnId: string, e: React.FormEvent) => {
     e.preventDefault();
@@ -314,7 +322,7 @@ export function BoardStage({
       )}
 
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className={`grid ${colsGridClass} gap-5 items-start`}>
+        <div className={`grid ${colsGridClass} gap-5 items-start ${colsWrapperClass}`}>
           {theme.columns.map((col) => {
             const colCards = cards.filter((c) => c.columnId === col.id);
             const colClusters = clusters.filter((cl) => cl.columnId === col.id);

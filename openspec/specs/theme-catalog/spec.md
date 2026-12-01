@@ -28,7 +28,7 @@ O sistema SHALL expor um catálogo de temas em que cada identificador de tema pu
 
 ### Requirement: Todo tema define identidade visual e textual completa
 
-Cada configuração de tema SHALL declarar, no mínimo: nome, frase de efeito, emoji, nome e subtítulo do antagonista, arte de banner com texto alternativo, paleta de destaque e exatamente três ou quatro colunas de board com identificador estável.
+Cada configuração de tema SHALL declarar, no mínimo: nome, frase de efeito, emoji, nome e subtítulo do antagonista, arte de banner com texto alternativo, paleta de destaque e entre duas e quatro colunas de board com identificador estável.
 
 #### Scenario: Tema é renderizado no seletor de salas
 - **WHEN** o seletor de temas é exibido
@@ -44,6 +44,7 @@ Cada configuração de tema SHALL declarar, no mínimo: nome, frase de efeito, e
 - **WHEN** o board é renderizado para um tema de quatro colunas
 - **THEN** as quatro colunas são dispostas em uma grade de quatro colunas em telas largas
 - **AND** um tema de três colunas é disposto em uma grade de três colunas
+- **AND** um tema de duas colunas é disposto em uma grade de duas colunas centralizada, ocupando a largura disponível sem deixar uma célula vazia
 
 #### Scenario: Identificadores de coluna são estáveis por tema
 - **WHEN** cards existentes são renderizados em um tema
