@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -49,6 +49,9 @@ export function RoomBrowser({
   const [roomActionError, setRoomActionError] = useState<string | null>(null);
   const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
   const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
+  // Tracks whether we already pre-selected a previous room, so an explicit
+  // "Não vincular" choice is never overwritten by a later list reload.
+  const hasAutoSelectedPreviousRef = useRef(false);
 
   const loadRooms = useCallback(async () => {
     setLoading(true);
@@ -59,14 +62,18 @@ export function RoomBrowser({
       if (res.ok) {
         const data = (await res.json()) as { rooms: RoomSummary[] };
         setRooms(data.rooms);
-        if (!previousRoomId && data.rooms.length > 0) {
-          setPreviousRoomId(data.rooms[0].id);
+        // Pre-select the most recent room only on the first successful load.
+        // Guarding with a ref keeps the user's explicit "Não vincular" choice
+        // from being overwritten every time the list reloads.
+        if (!hasAutoSelectedPreviousRef.current && data.rooms.length > 0) {
+          hasAutoSelectedPreviousRef.current = true;
+          setPreviousRoomId((current) => current || data.rooms[0].id);
         }
       }
     } finally {
       setLoading(false);
     }
-  }, [token, previousRoomId]);
+  }, [token]);
 
   useEffect(() => {
     void loadRooms();
