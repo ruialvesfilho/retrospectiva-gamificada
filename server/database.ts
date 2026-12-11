@@ -177,8 +177,6 @@ export function initDatabase(customPath?: string): DatabaseSync {
   // Ensure connected flags reset cleanly on server boot
   db.exec('UPDATE participantes SET connected = 0;');
 
-  seedInitialHistoryIfEmpty(db);
-
   if (!customPath) {
     dbInstance = db;
   }
@@ -338,107 +336,6 @@ function migrateVotesToTargetModel(db: DatabaseSync): void {
   db.exec('CREATE INDEX IF NOT EXISTS idx_votos_target ON votos(sala_id, target_type, target_id);');
 }
 
-function seedInitialHistoryIfEmpty(db: DatabaseSync): void {
-  const row = db.prepare('SELECT COUNT(*) as total FROM salas').get() as { total: number };
-  if (row.total > 0) {
-    return;
-  }
-
-  const now = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const prevRoomId = 'sprint-41-core-api';
-
-  db.prepare(`
-    INSERT INTO salas (
-      id, name, theme, stage, facilitator_email, previous_room_id,
-      streak_multiplier, streak_reason, max_votes_per_user,
-      prep_minutes, execution_minutes, timer_remaining_sec, timer_running, timer_updated_at,
-      boss_hp, boss_max_hp, boss_defeated, xp_earned, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    prevRoomId,
-    'Sprint 41 — Checkout & Observabilidade',
-    'deploy',
-    6,
-    'techlead@suaempresa.com.br',
-    null,
-    1.5,
-    'Combo 1.5x ativo (Sprint 40)',
-    3,
-    15,
-    60,
-    420,
-    0,
-    Date.now(),
-    0,
-    100,
-    1,
-    480,
-    now,
-  );
-
-  db.prepare(`
-    INSERT INTO participantes (id, sala_id, email, name, avatar, connected, status, battery, commit_message, cluster_moves_count, joined_at)
-    VALUES (?, ?, ?, ?, ?, 0, 'ready', ?, ?, ?, ?)
-  `).run(
-    'p-seed-1',
-    prevRoomId,
-    'techlead@suaempresa.com.br',
-    'Clara Mendes',
-    'rocket',
-    90,
-    'feat: zerar latência p99 no gateway de pagamentos',
-    4,
-    now,
-  );
-
-  db.prepare(`
-    INSERT INTO participantes (id, sala_id, email, name, avatar, connected, status, battery, commit_message, cluster_moves_count, joined_at)
-    VALUES (?, ?, ?, ?, ?, 0, 'ready', ?, ?, ?, ?)
-  `).run(
-    'p-seed-2',
-    prevRoomId,
-    'dev@suaempresa.com.br',
-    'Lucas Andrade',
-    'terminal',
-    85,
-    'fix: eliminar race condition no worker de filas',
-    2,
-    now,
-  );
-
-  db.prepare(`
-    INSERT INTO plano_acao (id, sala_id, linked_card_id, title, acceptance_criteria, due_date, assignees_json, completed, created_by, created_at)
-    VALUES (?, ?, null, ?, ?, ?, ?, 1, ?, ?)
-  `).run(
-    'act-seed-1',
-    prevRoomId,
-    'Adicionar healthcheck de readiness no deploy canary',
-    'Pipeline bloqueia rollback automático se /readyz falhar',
-    '2026-11-20',
-    JSON.stringify(['techlead@suaempresa.com.br', 'dev@suaempresa.com.br']),
-    'techlead@suaempresa.com.br',
-    now,
-  );
-
-  db.prepare(`
-    INSERT INTO plano_acao (id, sala_id, linked_card_id, title, acceptance_criteria, due_date, assignees_json, completed, created_by, created_at)
-    VALUES (?, ?, null, ?, ?, ?, ?, 1, ?, ?)
-  `).run(
-    'act-seed-2',
-    prevRoomId,
-    'Padronizar mocks de integração no CI paralelo',
-    'Reduzir tempo de suíte E2E para menos de 4 minutos',
-    '2026-11-22',
-    JSON.stringify(['dev@suaempresa.com.br']),
-    'techlead@suaempresa.com.br',
-    now,
-  );
-
-  db.prepare(`
-    INSERT INTO roti_votos (id, sala_id, participante_email, score, comment, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run('roti-seed-1', prevRoomId, 'techlead@suaempresa.com.br', 5, 'Excelente foco em ações objetivas.', now);
-}
 
 export function getDb(): DatabaseSync {
   return initDatabase();

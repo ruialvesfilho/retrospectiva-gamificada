@@ -53,15 +53,37 @@ const bob: UserProfile = {
   domain: 'suaempresa.com.br',
 };
 
+/**
+ * Fixture explicita da sprint anterior: sala com 2/2 acoes concluidas,
+ * equivalente ao antigo seed de demonstracao que o banco nao cria mais.
+ */
+function seedCompletedPreviousSprint(db: DatabaseSync): string {
+  const prev = createRoom(
+    { name: 'Sprint 41 — fixture', theme: 'deploy', facilitator: alice },
+    db,
+  );
+  const now = new Date().toISOString();
+  const insertAction = db.prepare(`
+    INSERT INTO plano_acao (
+      id, sala_id, linked_card_id, title, acceptance_criteria, due_date,
+      assignees_json, completed, created_by, created_at
+    ) VALUES (?, ?, null, ?, ?, ?, ?, 1, ?, ?)
+  `);
+  insertAction.run('act-fixture-1', prev.id, 'Acao concluida 1', '', '2026-11-20', JSON.stringify([alice.email]), alice.email, now);
+  insertAction.run('act-fixture-2', prev.id, 'Acao concluida 2', '', '2026-11-22', JSON.stringify([alice.email]), alice.email, now);
+  return prev.id;
+}
+
 test('end-to-end room privacy, clustering, anonymous voting limits, and streak multiplier', () => {
   const db = makeTempDb();
 
-  // Seeded previous sprint has 2/2 completed actions -> 2.0x streak!
+  // Previous sprint fixture has 2/2 completed actions -> 2.0x streak!
+  const previousRoomId = seedCompletedPreviousSprint(db);
   const room = createRoom(
     {
       name: 'Sprint 42 — Core',
       theme: 'deploy',
-      previousRoomId: 'sprint-41-core-api',
+      previousRoomId,
       maxVotesPerUser: 2,
       facilitator: alice,
     },
@@ -173,7 +195,7 @@ test('room creation rejects blank names', () => {
     /Dê um nome para a retrospectiva/,
   );
   const count = (db.prepare('SELECT COUNT(*) AS c FROM salas').get() as { c: number }).c;
-  assert.equal(count, 1, 'only the seeded history room should exist');
+  assert.equal(count, 0, 'no room should exist after a rejected creation on an empty database');
 });
 
 test('room timer starts once on facilitator first Check-in entry and never restarts', () => {

@@ -195,6 +195,17 @@ sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrospective-AAAA.sqlite3
 
 Antes da restauração, o script para o serviço e cria uma cópia de segurança do banco atual.
 
+## Limpeza total do banco
+
+Apaga **todos** os registros de retrospectivas (todas as tabelas) e roda `VACUUM`. O banco **não** é recriado com sala demo: a partir desta versão, um banco vazio permanece vazio após o restart.
+
+```bash
+sudo ./deploy/clean-database.sh --dry-run   # apenas mostra a contagem por tabela
+sudo ./deploy/clean-database.sh             # pede confirmação digitada (LIMPAR)
+```
+
+O script faz backup antes (`backup.sh`), para o serviço durante a limpeza, devolve posse/permissão do arquivo ao usuário `retrospectivapp`, reinicia o serviço e valida `/api/health`. Em caso de falha com o serviço parado, ele o religa automaticamente. Para desfazer, restaure o backup criado (veja a seção anterior). No desenvolvimento local, o equivalente é `python3 script/clean_database.py [--dry-run|--yes]`.
+
 ## Operação
 
 ```bash

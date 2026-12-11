@@ -137,7 +137,7 @@ export default function App() {
             body: JSON.stringify({
               name: 'Sprint 42 — Core & Observabilidade',
               theme: 'deploy',
-              previousRoomId: 'sprint-41-core-api',
+              previousRoomId: null,
               maxVotesPerUser: 3,
             }),
           });
