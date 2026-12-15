@@ -37,6 +37,7 @@ import {
     type SquadRole,
 } from '../services/identityService.ts';
 import { sendInvitationEmail } from '../services/mailService.ts';
+import { getOrganizationIntelligence, getSquadIntelligence } from '../services/intelligenceService.ts';
 
 export const organizationRouter = Router();
 
@@ -527,6 +528,45 @@ organizationRouter.delete(
             res.status(204).end();
         } catch (err) {
             handleError(res, err, 'Não foi possível excluir a pessoa.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/intelligence',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const intelligence = await getOrganizationIntelligence({
+                organizationId: req.organizationId!,
+                actorUserId: req.userId!,
+                from: typeof req.query.from === 'string' ? req.query.from : undefined,
+                to: typeof req.query.to === 'string' ? req.query.to : undefined,
+            });
+            res.json({ intelligence });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível carregar os indicadores da organização.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/squads/:squadId/intelligence',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const intelligence = await getSquadIntelligence({
+                organizationId: req.organizationId!,
+                squadId: String(req.params.squadId),
+                actorUserId: req.userId!,
+                from: typeof req.query.from === 'string' ? req.query.from : undefined,
+                to: typeof req.query.to === 'string' ? req.query.to : undefined,
+            });
+            res.json({ intelligence });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível carregar os indicadores da squad.');
         }
     },
 );

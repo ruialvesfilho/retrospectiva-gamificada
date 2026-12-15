@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Pencil, Plus, Trash2, UserCheck, UserX } from 'lucide-react';
 import type { OrgMemberSummary, PersonSummary, SquadMemberAdminSummary, SquadSummary } from './OrgAdminPanel';
 import { IntegranteFormModal, SENIORITY_LABEL } from './IntegranteFormModal';
+import { SquadIntelligence } from './SquadIntelligence';
 
 const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     active: { label: 'Disponível', className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' },
@@ -57,6 +58,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
     const [error, setError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [modal, setModal] = useState<ModalState>(null);
+    const [section, setSection] = useState<'members' | 'indicators'>('members');
 
     const selectedSquad = managedSquads.find((s) => s.id === selectedSquadId) ?? null;
 
@@ -269,6 +271,46 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                 </div>
             </div>
 
+            <div className="flex gap-1.5" role="tablist" aria-label="Seções da gestão de times">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={section === 'members'}
+                    onClick={() => setSection('members')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold ${
+                        section === 'members'
+                            ? 'bg-violet-600 text-white'
+                            : 'border border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                >
+                    Integrantes
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={section === 'indicators'}
+                    onClick={() => setSection('indicators')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold ${
+                        section === 'indicators'
+                            ? 'bg-violet-600 text-white'
+                            : 'border border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                >
+                    Indicadores
+                </button>
+            </div>
+
+            {section === 'indicators' && selectedSquad ? (
+                <SquadIntelligence
+                    token={token}
+                    organizationId={organizationId}
+                    squadId={selectedSquad.id}
+                    squadName={selectedSquad.name}
+                    squads={managedSquads}
+                    isOrgAdmin={isOrgAdmin}
+                />
+            ) : (
+                <>
             {error && (
                 <div role="alert" className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300">
                     {error}
@@ -401,6 +443,9 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                         );
                     })}
                 </div>
+            )}
+
+                </>
             )}
 
             {modal && selectedSquad && (

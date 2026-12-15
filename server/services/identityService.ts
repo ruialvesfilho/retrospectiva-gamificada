@@ -509,7 +509,7 @@ export async function getSquadRole(
     return row?.squad_role ?? null;
 }
 
-async function requireOrganizationAdmin(
+export async function requireOrganizationAdmin(
     userId: string,
     organizationId: string,
     db?: string,
@@ -522,7 +522,7 @@ async function requireOrganizationAdmin(
     return context;
 }
 
-async function requireSquadAdmin(
+export async function requireSquadAdmin(
     userId: string,
     organizationId: string,
     squadId: string,
