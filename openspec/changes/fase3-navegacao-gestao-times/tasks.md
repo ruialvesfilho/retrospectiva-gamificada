@@ -37,5 +37,5 @@
 
 - [x] 6.1 Rodar `npm run lint`, `npm test` (suíte atual + novos testes dos grupos 0.2–0.4) e `npm run build` verdes; verificar contagem de testes ≥ baseline pós-Fase 2.
 - [x] 6.2 Exercício final em navegador com mock dev cobrindo os três perfis (owner, líder de duas squads, membro comum) nas três seções do menu e no CRUD de integrantes.
-- [ ] 6.3 Publicar com `./script/release.sh "..." --deploy` (sem migration; backend aditivo); verificar `/api/health` interno e público (`database: postgres`) e logs sem erros.
-- [ ] 6.4 Smoke em produção: menu com visibilidade correta para a conta do operador (owner + líder de Pricing-Rede e ERP Comercial), Gestão de Integrantes das duas squads conferida contra o banco, nenhuma sala criada/alterada; verificar contagens de base inalteradas ao final.
+- [x] 6.3 Publicar com `./script/release.sh "..." --deploy` (sem migration; backend aditivo); verificar `/api/health` interno e público (`database: postgres`) e logs sem erros.
+- [x] 6.4 Smoke em produção: menu com visibilidade correta para a conta do operador (owner + líder de Pricing-Rede e ERP Comercial), Gestão de Integrantes das duas squads conferida contra o banco, nenhuma sala criada/alterada; verificar contagens de base inalteradas ao final.
