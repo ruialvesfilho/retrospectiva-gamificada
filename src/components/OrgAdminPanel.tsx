@@ -180,6 +180,27 @@ export function OrgAdminPanel({
             </div>
 
             <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Organizações das quais você participa</h4>
+                {organizations.length === 0 ? (
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Nenhuma organização ainda.</p>
+                ) : (
+                    <ul className="space-y-1.5">
+                        {organizations.map((org) => (
+                            <li key={org.id} className="flex items-center justify-between gap-3 text-xs rounded-lg border border-zinc-200 dark:border-white/10 px-3 py-2">
+                                <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                                    {org.name}
+                                    {org.id === organizationId ? <span className="text-zinc-400 font-normal"> (atual)</span> : null}
+                                </span>
+                                <span className="text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                                    {org.role === 'owner' ? 'Owner' : org.role === 'admin' ? 'Admin' : 'Membro'}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+
+            <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Squads</h4>
                 {squads.length === 0 ? (
                     <p className="text-xs text-zinc-500 dark:text-zinc-400">Nenhuma squad ainda.</p>
