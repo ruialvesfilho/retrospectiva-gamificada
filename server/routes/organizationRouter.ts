@@ -17,6 +17,7 @@ import {
     createPerson,
     createSquad,
     createTribe,
+    deletePerson,
     listOrganizationMembers,
     listOrganizationsForUser,
     listPersons,
@@ -507,6 +508,25 @@ organizationRouter.patch(
             res.json({ person });
         } catch (err) {
             handleError(res, err, 'Não foi possível atualizar a pessoa.');
+        }
+    },
+);
+
+organizationRouter.delete(
+    '/:organizationId/squads/:squadId/persons/:personId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            await deletePerson({
+                organizationId: req.organizationId!,
+                squadId: String(req.params.squadId),
+                actorUserId: req.userId!,
+                personId: String(req.params.personId),
+            });
+            res.status(204).end();
+        } catch (err) {
+            handleError(res, err, 'Não foi possível excluir a pessoa.');
         }
     },
 );

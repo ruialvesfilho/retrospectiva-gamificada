@@ -55,6 +55,8 @@ export interface SquadRecord {
     status: SquadStatus;
     created_at: string;
     updated_at: string;
+    // Papel do ator que listou as squads (preenchido apenas por listSquads).
+    my_role?: SquadRole | null;
 }
 
 const SQUAD_COLUMNS = 'id, organization_id, tribe_id, name, mission, status, created_at, updated_at';
@@ -576,10 +578,15 @@ export async function listSquads(
     const context = await resolveOrganizationContext(userId, organizationId, db);
     if (!context) throw new TenancyError('Organização não encontrada.', 404);
     return queryAll<SquadRecord>(
-        `SELECT id, organization_id, tribe_id, name, mission, status, created_at, updated_at FROM squads
-     WHERE organization_id = $1 ${options.includeArchived ? '' : "AND status = 'active'"}
-     ORDER BY created_at ASC`,
-        [organizationId],
+        `SELECT s.id, s.organization_id, s.tribe_id, s.name, s.mission, s.status, s.created_at, s.updated_at,
+                sm.squad_role AS my_role
+         FROM squads s
+         LEFT JOIN squad_members sm
+           ON sm.squad_id = s.id AND sm.organization_id = s.organization_id
+          AND sm.user_id = $2 AND sm.left_at IS NULL
+         WHERE s.organization_id = $1 ${options.includeArchived ? '' : "AND s.status = 'active'"}
+         ORDER BY s.created_at ASC`,
+        [organizationId, userId],
         db,
     );
 }
@@ -1055,6 +1062,30 @@ export async function updatePerson(
     return person;
 }
 
+/**
+ * Exclui somente a ficha de Pessoa (Fase 3). Conta de login, membership da
+ * organização e acessos a squads são preservados — quem tinha acesso volta a
+ * aparecer como "sem cadastro de pessoa". Guarda equivalente à edição.
+ */
+export async function deletePerson(
+    input: { organizationId: string; squadId: string; actorUserId: string; personId: string },
+    db?: string,
+): Promise<void> {
+    const existing = await queryOne<PersonRecord>(
+        `SELECT ${PERSON_COLUMNS} FROM persons WHERE id = $1 AND organization_id = $2 AND squad_id = $3`,
+        [input.personId, input.organizationId, input.squadId],
+        db,
+    );
+    if (!existing) throw new TenancyError('Pessoa não encontrada.', 404);
+    await requireSquadAdmin(input.actorUserId, input.organizationId, existing.squad_id, db);
+    const deleted = await queryOne<{ id: string }>(
+        'DELETE FROM persons WHERE id = $1 AND organization_id = $2 AND squad_id = $3 RETURNING id',
+        [input.personId, input.organizationId, input.squadId],
+        db,
+    );
+    if (!deleted) throw new TenancyError('Pessoa não encontrada.', 404);
+}
+
 // ---------------------------------------------------------------------------
 // Administração de membros da organização (Fase 2) e rename da organização
 // ---------------------------------------------------------------------------
@@ -1168,6 +1199,10 @@ export interface SquadMemberAdminRecord extends SquadMemberRecord {
     name: string;
     email: string;
     avatar: string;
+    // Cargo/senioridade da ficha de Pessoa vinculada à conta em qualquer squad
+    // da organização (a ficha tem uma squad principal; o acesso, não).
+    job_title: string | null;
+    seniority: Seniority | null;
 }
 
 export async function listSquadMembers(
@@ -1182,9 +1217,10 @@ export async function listSquadMembers(
     if (!squad) throw new TenancyError('Squad não encontrada.', 404);
     return queryAll<SquadMemberAdminRecord>(
         `SELECT sm.id, sm.organization_id, sm.squad_id, sm.user_id, sm.squad_role,
-                u.name, u.email, u.avatar
+                u.name, u.email, u.avatar, p.job_title, p.seniority
          FROM squad_members sm
          JOIN users u ON u.id = sm.user_id
+         LEFT JOIN persons p ON p.user_id = sm.user_id AND p.organization_id = sm.organization_id
          WHERE sm.organization_id = $1 AND sm.squad_id = $2 AND sm.left_at IS NULL
          ORDER BY u.name ASC`,
         [organizationId, squadId],

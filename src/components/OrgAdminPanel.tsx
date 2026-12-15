@@ -14,6 +14,7 @@ export interface SquadSummary {
     status: string;
     tribe_id: string | null;
     mission: string | null;
+    my_role?: string | null;
 }
 
 export interface TribeSummary {
@@ -22,7 +23,7 @@ export interface TribeSummary {
     status: string;
 }
 
-interface OrgMemberSummary {
+export interface OrgMemberSummary {
     id: string;
     user_id: string;
     email: string;
@@ -34,15 +35,17 @@ interface OrgMemberSummary {
     seniority: string | null;
 }
 
-interface SquadMemberAdminSummary {
+export interface SquadMemberAdminSummary {
     id: string;
     user_id: string;
     name: string;
     email: string;
     squad_role: string;
+    job_title: string | null;
+    seniority: string | null;
 }
 
-interface PersonSummary {
+export interface PersonSummary {
     id: string;
     user_id: string | null;
     name: string;
@@ -413,6 +416,7 @@ export function OrgAdminPanel({
         'px-3 py-2 rounded-lg border border-zinc-200 dark:border-white/10 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60';
     const rowClass =
         'text-xs rounded-lg border border-zinc-200 dark:border-white/10 px-3 py-2';
+    const labelClass = 'block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 mb-1.5';
 
     return (
         <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-5 space-y-5">
@@ -443,7 +447,10 @@ export function OrgAdminPanel({
                 <div className="space-y-2">
                     <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Nova organização</h4>
                     <div className="flex gap-2">
-                        <input value={newOrgName} onChange={(e) => setNewOrgName(e.target.value)} placeholder="Nome da organização" className={inputClass} />
+                        <label className="block flex-1">
+                            <span className={labelClass}>Nome da organização <span className="text-rose-500">*</span></span>
+                            <input value={newOrgName} onChange={(e) => setNewOrgName(e.target.value)} placeholder="Ex.: Minha empresa" className={inputClass} />
+                        </label>
                         <button type="button" disabled={busy || !newOrgName.trim()} onClick={() => void createOrganization()} className={buttonClass}>
                             <Plus size={14} /> Criar
                         </button>
@@ -456,18 +463,24 @@ export function OrgAdminPanel({
                 <div className="space-y-2">
                     <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Nova squad nesta organização</h4>
                     <div className="flex gap-2">
-                        <input value={newSquadName} onChange={(e) => setNewSquadName(e.target.value)} placeholder="Ex.: Checkout" className={inputClass} />
-                        <select value={newSquadTribeId} onChange={(e) => setNewSquadTribeId(e.target.value)} className={inputClass} aria-label="Tribo da nova squad">
+                        <label className="block flex-1">
+                            <span className={labelClass}>Nome da squad <span className="text-rose-500">*</span></span>
+                            <input value={newSquadName} onChange={(e) => setNewSquadName(e.target.value)} placeholder="Ex.: Checkout" className={inputClass} />
+                        </label>
+                        <div className="flex-1"><span className={labelClass}>Tribo</span><select value={newSquadTribeId} onChange={(e) => setNewSquadTribeId(e.target.value)} className={inputClass} aria-label="Tribo da nova squad">
                             <option value="">Sem tribo</option>
                             {tribes.map((tribe) => (
                                 <option key={tribe.id} value={tribe.id}>{tribe.name}</option>
                             ))}
-                        </select>
+                        </select></div>
                         <button type="button" disabled={busy || !newSquadName.trim()} onClick={() => void createSquad()} className={buttonClass}>
                             <Plus size={14} /> Criar
                         </button>
                     </div>
-                    <input value={newSquadMission} onChange={(e) => setNewSquadMission(e.target.value)} placeholder="Missão da squad (opcional)" className={inputClass} />
+                    <label className="block flex-1">
+                        <span className={labelClass}>Missão da squad</span>
+                        <input value={newSquadMission} onChange={(e) => setNewSquadMission(e.target.value)} placeholder="Missão da squad (opcional)" className={inputClass} />
+                    </label>
                 </div>
             </div>
 
@@ -525,7 +538,10 @@ export function OrgAdminPanel({
             <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Tribos</h4>
                 <div className="flex gap-2 max-w-md">
-                    <input value={newTribeName} onChange={(e) => setNewTribeName(e.target.value)} placeholder="Nome da nova tribo" className={inputClass} />
+                    <label className="block flex-1">
+                        <span className={labelClass}>Nome da tribo <span className="text-rose-500">*</span></span>
+                        <input value={newTribeName} onChange={(e) => setNewTribeName(e.target.value)} placeholder="Ex.: Plataforma" className={inputClass} />
+                    </label>
                     <button type="button" disabled={busy || !newTribeName.trim()} onClick={() => void createTribe()} className={buttonClass}>
                         <Plus size={14} /> Criar
                     </button>
@@ -737,26 +753,35 @@ export function OrgAdminPanel({
 
                                             <div className="space-y-1.5">
                                                 <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Cadastrar pessoa (com ou sem login)</p>
-                                                <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto_auto] gap-2">
-                                                    <input value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder="Nome da pessoa" className={inputClass} />
-                                                    <input type="email" value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
-                                                    <input value={personJobTitle} onChange={(e) => setPersonJobTitle(e.target.value)} placeholder="Cargo (opcional)" className={inputClass} />
-                                                    <select value={personSeniority} onChange={(e) => setPersonSeniority(e.target.value)} className={inputClass} aria-label="Senioridade">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
+                                                    <label className="block flex-1">
+                                                        <span className={labelClass}>Nome completo <span className="text-rose-500">*</span></span>
+                                                        <input value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder="Nome da pessoa" className={inputClass} />
+                                                    </label>
+                                                    <label className="block flex-1">
+                                                        <span className={labelClass}>E-mail corporativo <span className="text-rose-500">*</span></span>
+                                                        <input type="email" value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
+                                                    </label>
+                                                    <label className="block flex-1">
+                                                        <span className={labelClass}>Cargo</span>
+                                                        <input value={personJobTitle} onChange={(e) => setPersonJobTitle(e.target.value)} placeholder="Cargo (opcional)" className={inputClass} />
+                                                    </label>
+                                                    <div className="flex-1"><span className={labelClass}>Senioridade</span><select value={personSeniority} onChange={(e) => setPersonSeniority(e.target.value)} className={inputClass} aria-label="Senioridade">
                                                         <option value="">Senioridade…</option>
                                                         <option value="junior">Júnior</option>
                                                         <option value="mid">Pleno</option>
                                                         <option value="senior">Sênior</option>
                                                         <option value="staff">Staff</option>
-                                                    </select>
+                                                    </select></div>
                                                 </div>
-                                                <select value={personUserId} onChange={(e) => handlePersonUserChange(e.target.value)} className={inputClass} aria-label="Vincular conta existente (opcional)">
+                                                <div className="flex-1"><span className={labelClass}>Vincular conta existente</span><select value={personUserId} onChange={(e) => handlePersonUserChange(e.target.value)} className={inputClass} aria-label="Vincular conta existente (opcional)">
                                                     <option value="">Sem vínculo de conta (cadastro sem login)</option>
                                                     {members
                                                         .filter((m) => !personList.some((p) => p.user_id === m.user_id))
                                                         .map((m) => (
                                                             <option key={m.user_id} value={m.user_id}>{m.name} ({m.email}) — já tem conta</option>
                                                         ))}
-                                                </select>
+                                                </select></div>
                                                 <button type="button" disabled={busy || !personName.trim() || !personEmail.trim()} onClick={() => void createPerson(squad)} className={buttonClass}>
                                                     <Plus size={14} /> Cadastrar pessoa
                                                 </button>
@@ -811,13 +836,16 @@ export function OrgAdminPanel({
             <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Convidar por e-mail</h4>
                 <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-2">
-                    <input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
-                    <select value={inviteSquadId} onChange={(e) => setInviteSquadId(e.target.value)} className={inputClass} aria-label="Squad do convite">
+                    <label className="block flex-1">
+                        <span className={labelClass}>E-mail corporativo <span className="text-rose-500">*</span></span>
+                        <input type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
+                    </label>
+                    <div className="flex-1"><span className={labelClass}>Squad do convite</span><select value={inviteSquadId} onChange={(e) => setInviteSquadId(e.target.value)} className={inputClass} aria-label="Squad do convite">
                         <option value="">Sem squad inicial</option>
                         {squads.filter((s) => s.status !== 'archived').map((squad) => (
                             <option key={squad.id} value={squad.id}>{squad.name}</option>
                         ))}
-                    </select>
+                    </select></div>
                     <button type="button" disabled={busy || !inviteEmail.trim()} onClick={() => void createInvite()} className={buttonClass}>
                         <Mail size={14} /> Criar convite
                     </button>

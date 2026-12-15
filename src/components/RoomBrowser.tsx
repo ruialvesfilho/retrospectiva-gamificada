@@ -17,7 +17,7 @@ import {
 import { RETRO_THEMES } from '../shared/retroThemes';
 import type { RoomSummary, ThemeId, UserProfile } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
-import { OrgAdminPanel, type OrgSummary, type SquadSummary, type TribeSummary } from './OrgAdminPanel';
+import type { OrgSummary, SquadSummary } from './OrgAdminPanel';
 import { ThemeArtwork } from './ThemeVisuals';
 
 interface RoomBrowserProps {
@@ -28,10 +28,8 @@ interface RoomBrowserProps {
   organizationId: string | null;
   onSelectOrganization: (id: string) => void;
   squads: SquadSummary[];
-  tribes: TribeSummary[];
   squadId: string | null;
   onSelectSquad: (id: string) => void;
-  organizationRole?: string;
   onContextChanged: () => void;
   darkMode: boolean;
   onToggleTheme: () => void;
@@ -48,10 +46,8 @@ export function RoomBrowser({
   organizationId,
   onSelectOrganization,
   squads,
-  tribes,
   squadId,
   onSelectSquad,
-  organizationRole,
   onContextChanged,
   darkMode,
   onToggleTheme,
@@ -70,8 +66,6 @@ export function RoomBrowser({
   const [roomActionError, setRoomActionError] = useState<string | null>(null);
   const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
   const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
-  const [showAdminPanel, setShowAdminPanel] = useState(false);
-  const isOrgAdmin = organizationRole === 'owner' || organizationRole === 'admin';
   // Usuário recém-logado pode ainda não participar de nenhuma organização:
   // nesse caso o fluxo principal é criar a primeira organização (spec
   // identity-access), não o formulário de retrospectiva.
@@ -260,17 +254,6 @@ export function RoomBrowser({
               </select>
             )}
 
-            {isOrgAdmin && organizationId && (
-              <button
-                type="button"
-                onClick={() => setShowAdminPanel((v) => !v)}
-                aria-pressed={showAdminPanel}
-                className="py-2 px-3 rounded-lg border border-zinc-200 dark:border-white/10 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Users size={14} />
-                <span>Organização</span>
-              </button>
-            )}
 
             <div className="hidden sm:flex items-center gap-2.5 text-xs text-zinc-600 dark:text-zinc-300">
               <AvatarIcon avatar={user.avatar} size="sm" />
@@ -301,19 +284,6 @@ export function RoomBrowser({
       </header>
 
       <main className="relative z-10 max-w-7xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {showAdminPanel && isOrgAdmin && organizationId && (
-          <div className="lg:col-span-12">
-            <OrgAdminPanel
-              token={token}
-              organizations={organizations}
-              organizationId={organizationId}
-              squads={squads}
-              tribes={tribes}
-              onContextChanged={onContextChanged}
-              onClose={() => setShowAdminPanel(false)}
-            />
-          </div>
-        )}
 
         {!hasOrganization && (
           <section className="lg:col-span-12 bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-white/[0.08] rounded-xl p-6">

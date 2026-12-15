@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import confetti from 'canvas-confetti';
 import { ActionStage } from './components/ActionStage';
 import { AlertConfigPanel } from './components/AlertConfigPanel';
@@ -8,6 +8,9 @@ import { ClosureOverlay } from './components/ClosureOverlay';
 import { HeaderBar } from './components/HeaderBar';
 import { LobbyStage } from './components/LobbyStage';
 import { RoomBrowser } from './components/RoomBrowser';
+import { OrgAdminPanel } from './components/OrgAdminPanel';
+import { TeamManagement } from './components/TeamManagement';
+import { Building2, LayoutGrid, Users } from 'lucide-react';
 import type { OrgSummary, SquadSummary, TribeSummary } from './components/OrgAdminPanel';
 import { StageStepper } from './components/StageStepper';
 import { SummaryStage } from './components/SummaryStage';
@@ -58,6 +61,7 @@ export default function App() {
   const [tribes, setTribes] = useState<TribeSummary[]>([]);
   const [squadId, setSquadId] = useState<string | null>(null);
   const [contextVersion, setContextVersion] = useState(0);
+  const [mainView, setMainView] = useState<'retrospectives' | 'organization' | 'teams'>('retrospectives');
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
     typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('invite'),
   );
@@ -441,7 +445,28 @@ export default function App() {
     setSquads([]);
     setTribes([]);
     setSquadId(null);
+    setMainView('retrospectives');
   };
+
+  const organizationRole = organizations.find((o) => o.id === organizationId)?.role;
+  const isOrgAdmin = organizationRole === 'owner' || organizationRole === 'admin';
+  const canManageTeams = isOrgAdmin || squads.some((squad) => squad.my_role === 'lead');
+  const effectiveView =
+    mainView === 'organization' && isOrgAdmin
+      ? 'organization'
+      : mainView === 'teams' && canManageTeams
+        ? 'teams'
+        : 'retrospectives';
+  const menuItems: Array<{
+    id: 'retrospectives' | 'organization' | 'teams';
+    label: string;
+    icon: ReactNode;
+    visible: boolean;
+  }> = [
+    { id: 'retrospectives', label: 'Retrospectivas', icon: <LayoutGrid size={14} />, visible: true },
+    { id: 'organization', label: 'Organização', icon: <Building2 size={14} />, visible: isOrgAdmin },
+    { id: 'teams', label: 'Gestão de times', icon: <Users size={14} />, visible: canManageTeams },
+  ];
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-zinc-100">
@@ -477,6 +502,54 @@ export default function App() {
           }}
         />
       ) : !activeRoomId ? (
+        <div>
+          <nav
+            aria-label="Navegação principal"
+            className="border-b border-zinc-200 dark:border-white/[0.08] bg-white/80 dark:bg-zinc-950/70 backdrop-blur-sm"
+          >
+            <div className="max-w-7xl mx-auto px-6 py-2.5 flex flex-wrap items-center gap-1.5">
+              {menuItems
+                .filter((item) => item.visible)
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={effectiveView === item.id ? 'page' : undefined}
+                    onClick={() => setMainView(item.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      effectiveView === item.id
+                        ? 'bg-violet-600 text-white'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </button>
+                ))}
+            </div>
+          </nav>
+          {effectiveView === 'organization' && isOrgAdmin && organizationId ? (
+            <main className="relative z-10 max-w-7xl w-full mx-auto px-6 py-10">
+              <OrgAdminPanel
+                token={token}
+                organizations={organizations}
+                organizationId={organizationId}
+                squads={squads}
+                tribes={tribes}
+                onContextChanged={() => setContextVersion((v) => v + 1)}
+                onClose={() => setMainView('retrospectives')}
+              />
+            </main>
+          ) : effectiveView === 'teams' && canManageTeams && organizationId ? (
+            <main className="relative z-10 max-w-7xl w-full mx-auto px-6 py-10">
+              <TeamManagement
+                token={token}
+                organizationId={organizationId}
+                squads={squads}
+                isOrgAdmin={isOrgAdmin}
+              />
+            </main>
+          ) : (
         <RoomBrowser
           token={token}
           user={user}
@@ -485,10 +558,8 @@ export default function App() {
           organizationId={organizationId}
           onSelectOrganization={handleSelectOrganization}
           squads={squads}
-          tribes={tribes}
           squadId={squadId}
           onSelectSquad={handleSelectSquad}
-          organizationRole={organizations.find((o) => o.id === organizationId)?.role}
           onContextChanged={() => setContextVersion((v) => v + 1)}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((d) => !d)}
@@ -496,6 +567,8 @@ export default function App() {
           onEnterRoom={enterRoom}
           onShareRoomLink={handleShareRoomLink}
         />
+          )}
+        </div>
       ) : loading && !snapshot ? (
         <div className="min-h-screen flex items-center justify-center p-8">
           <div className="w-full max-w-4xl space-y-4">

@@ -18,6 +18,7 @@ const {
     createPerson,
     createSquad,
     createTribe,
+    deletePerson,
     ensureDevBootstrap,
     ensureDomainOrganizationMemberships,
     findOrCreateUserForLogin,
@@ -662,4 +663,165 @@ test('fase2: e-mail de convite — sem configuração, com transporte em memóri
         clear();
         for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
     }
+});
+
+// --- Fase 3 (grupo 0): my_role, enriquecimento cross-squad e exclusão de ficha ---
+
+test('fase3: listSquads expõe my_role do ator (lead, member e null)', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const lead = await createUser('lider@empresa.com', db);
+    const member = await createUser('membro@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org My Role', creatorUserId: owner.id },
+        db,
+    );
+    const squadA = await createSquad({ organizationId: org.id, name: 'Squad A', actorUserId: owner.id }, db);
+    const squadB = await createSquad({ organizationId: org.id, name: 'Squad B', actorUserId: owner.id }, db);
+    for (const [userId, squadRole] of [[lead.id, 'lead'], [member.id, 'member']] as const) {
+        await execute(
+            'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+            [`memb_${crypto.randomUUID()}`, org.id, userId, 'member'],
+            db,
+        );
+        await addSquadMember({
+            organizationId: org.id,
+            squadId: squadA.id,
+            actorUserId: owner.id,
+            targetUserId: userId,
+            squadRole,
+        }, db);
+    }
+
+    const forLead = await listSquads(org.id, lead.id, {}, db);
+    assert.equal(forLead.find((s) => s.id === squadA.id)?.my_role, 'lead');
+    assert.equal(forLead.find((s) => s.id === squadB.id)?.my_role, null);
+
+    const forMember = await listSquads(org.id, member.id, {}, db);
+    assert.equal(forMember.find((s) => s.id === squadA.id)?.my_role, 'member');
+
+    const forOwner = await listSquads(org.id, owner.id, {}, db);
+    assert.equal(forOwner.find((s) => s.id === squadA.id)?.my_role, null);
+});
+
+test('fase3: membros da squad exibem cargo/senioridade da ficha vinculada em outra squad', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const carlaUser = await createUser('carla@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Cross Squad', creatorUserId: owner.id },
+        db,
+    );
+    const squadA = await createSquad({ organizationId: org.id, name: 'Squad A', actorUserId: owner.id }, db);
+    const squadB = await createSquad({ organizationId: org.id, name: 'Squad B', actorUserId: owner.id }, db);
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, carlaUser.id, 'member'],
+        db,
+    );
+    // Ficha principal na squad A, vinculada à conta da Carla.
+    await createPerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        name: 'Carla Nunes',
+        email: 'carla.nunes@empresa.com',
+        userId: carlaUser.id,
+        jobTitle: 'Designer',
+        seniority: 'mid',
+    }, db);
+    // Acesso à squad B (onde ela também atua), sem ficha própria em B.
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squadB.id,
+        actorUserId: owner.id,
+        targetUserId: carlaUser.id,
+        squadRole: 'lead',
+    }, db);
+
+    const membersB = await listSquadMembers(org.id, squadB.id, owner.id, db);
+    const carlaB = membersB.find((m) => m.user_id === carlaUser.id);
+    assert.equal(carlaB?.squad_role, 'lead');
+    assert.equal(carlaB?.job_title, 'Designer');
+    assert.equal(carlaB?.seniority, 'mid');
+});
+
+test('fase3: deletePerson exclui só a ficha, com guarda de squad admin e escopo', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const leadA = await createUser('lider.a@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Delete Person', creatorUserId: owner.id },
+        db,
+    );
+    const squadA = await createSquad({ organizationId: org.id, name: 'Squad A', actorUserId: owner.id }, db);
+    const squadB = await createSquad({ organizationId: org.id, name: 'Squad B', actorUserId: owner.id }, db);
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, leadA.id, 'member'],
+        db,
+    );
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        targetUserId: leadA.id,
+        squadRole: 'lead',
+    }, db);
+
+    const anaUser = await createUser('ana@empresa.com', db);
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, anaUser.id, 'member'],
+        db,
+    );
+    const ana = await createPerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        name: 'Ana Excluída',
+        email: 'ana.excluida@empresa.com',
+        userId: anaUser.id,
+    }, db);
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squadB.id,
+        actorUserId: owner.id,
+        targetUserId: anaUser.id,
+        squadRole: 'member',
+    }, db);
+
+    // Escopo errado (ficha é da squad A, tentativa via B pelo owner): 404.
+    await assert.rejects(
+        deletePerson(
+            { organizationId: org.id, squadId: squadB.id, actorUserId: owner.id, personId: ana.id },
+            db,
+        ),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 404,
+    );
+    // Líder de A não administra B: excluir ficha de B como líder alheio é negado.
+    const bia = await createPerson({
+        organizationId: org.id,
+        squadId: squadB.id,
+        actorUserId: owner.id,
+        name: 'Bia Outra Squad',
+        email: 'bia@empresa.com',
+    }, db);
+    await assert.rejects(
+        deletePerson(
+            { organizationId: org.id, squadId: squadB.id, actorUserId: leadA.id, personId: bia.id },
+            db,
+        ),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 403,
+    );
+
+    // O líder de A exclui a ficha da própria squad.
+    await deletePerson(
+        { organizationId: org.id, squadId: squadA.id, actorUserId: leadA.id, personId: ana.id },
+        db,
+    );
+    assert.deepEqual(await listPersons(org.id, squadA.id, owner.id, db), []);
+    // Conta, membership da organização e acesso à outra squad permanecem.
+    assert.notEqual(await getMembership(anaUser.id, org.id, db), null);
+    assert.equal(await getSquadRole(org.id, squadB.id, anaUser.id, db), 'member');
 });
