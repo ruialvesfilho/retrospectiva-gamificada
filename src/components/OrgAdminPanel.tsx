@@ -71,7 +71,7 @@ interface OrgAdminPanelProps {
 
 /**
  * Painel de administração da organização (owner/admin): organizações, tribos,
- * squads (com membros e cadastro de Pessoas), membros da organização e convites.
+ * squads (com a lista unificada de pessoas da squad), membros da organização e convites.
  * O convite é enviado por e-mail quando há remetente configurado (MAIL_*) e
  * sempre continua disponível como link copiável.
  */
@@ -107,6 +107,7 @@ export function OrgAdminPanel({
     const [personEmail, setPersonEmail] = useState('');
     const [personJobTitle, setPersonJobTitle] = useState('');
     const [personSeniority, setPersonSeniority] = useState('');
+    const [personUserId, setPersonUserId] = useState('');
 
     const [editingOrg, setEditingOrg] = useState(false);
     const [orgNameDraft, setOrgNameDraft] = useState('');
@@ -295,6 +296,7 @@ export function OrgAdminPanel({
         }
         setExpandedSquadId(squad.id);
         setAddMemberUserId('');
+        setPersonUserId('');
         void run(() => loadSquadDetails(squad.id), 'Não foi possível carregar os detalhes da squad.');
     };
 
@@ -321,6 +323,19 @@ export function OrgAdminPanel({
             setNotice(`${member.name} removido(a) da squad.`);
         }, 'Não foi possível remover o membro da squad.');
 
+    // Pessoa já cadastrada e com conta vinculada, mas ainda sem acesso à squad:
+    // concede o acesso (papel inicial membro) sem novo cadastro.
+    const grantSquadAccess = (squad: SquadSummary, person: PersonSummary) =>
+        run(async () => {
+            if (!person.user_id) throw new Error('Esta pessoa ainda não tem conta vinculada.');
+            await request(`/api/organizations/${organizationId}/squads/${squad.id}/members`, {
+                method: 'POST',
+                body: JSON.stringify({ userId: person.user_id, squadRole: 'member' }),
+            });
+            await loadSquadDetails(squad.id);
+            setNotice(`Acesso de ${person.name} à squad concedido.`);
+        }, 'Não foi possível conceder acesso à squad.');
+
     const createPerson = (squad: SquadSummary) =>
         run(async () => {
             await request(`/api/organizations/${organizationId}/squads/${squad.id}/persons`, {
@@ -328,6 +343,7 @@ export function OrgAdminPanel({
                 body: JSON.stringify({
                     name: personName.trim(),
                     email: personEmail.trim(),
+                    userId: personUserId || null,
                     jobTitle: personJobTitle.trim() || null,
                     seniority: personSeniority || null,
                 }),
@@ -336,6 +352,7 @@ export function OrgAdminPanel({
             setPersonEmail('');
             setPersonJobTitle('');
             setPersonSeniority('');
+            setPersonUserId('');
             await loadSquadDetails(squad.id);
             setNotice('Pessoa cadastrada na squad.');
         }, 'Não foi possível cadastrar a pessoa.');
@@ -554,6 +571,12 @@ export function OrgAdminPanel({
                             const addableMembers = members.filter(
                                 (m) => !squadMemberList.some((sm) => sm.user_id === m.user_id),
                             );
+                            // Lista unificada: Pessoas (cadastro) cruzadas com membros
+                            // da squad (contas com acesso), casadas por user_id.
+                            const squadMemberByUserId = new Map(squadMemberList.map((sm) => [sm.user_id, sm]));
+                            const personsWithAccountOnly = squadMemberList.filter(
+                                (sm) => !personList.some((p) => p.user_id === sm.user_id),
+                            );
                             return (
                                 <li key={squad.id} className={rowClass}>
                                     <div className="flex items-center justify-between gap-3">
@@ -612,23 +635,73 @@ export function OrgAdminPanel({
                                     {isExpanded && !isArchived && (
                                         <div className="mt-3 space-y-3 border-t border-zinc-200 dark:border-white/10 pt-3">
                                             <div className="space-y-1.5">
-                                                <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Membros da squad</p>
-                                                {squadMemberList.length === 0 ? (
-                                                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Nenhum membro com conta nesta squad.</p>
+                                                <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Pessoas da squad</p>
+                                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                                    Uma lista só: quem tem conta aparece com acesso à squad; quem foi cadastrado sem login fica como pessoa da squad até vincular a conta.
+                                                </p>
+                                                {personList.length === 0 && personsWithAccountOnly.length === 0 ? (
+                                                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Nenhuma pessoa nesta squad ainda.</p>
                                                 ) : (
                                                     <ul className="space-y-1">
-                                                        {squadMemberList.map((member) => (
+                                                        {personList.map((person) => {
+                                                            const access = person.user_id ? squadMemberByUserId.get(person.user_id) : undefined;
+                                                            return (
+                                                                <li key={person.id} className="flex items-center justify-between gap-3 text-[11px] text-zinc-700 dark:text-zinc-300">
+                                                                    <span className="truncate">
+                                                                        {person.name}{' '}
+                                                                        <span className="text-zinc-400">
+                                                                            · {person.email}
+                                                                            {person.job_title ? ` · ${person.job_title}` : ''}
+                                                                            {' · '}
+                                                                            {access
+                                                                                ? access.squad_role === 'lead' ? 'Com acesso · Líder' : 'Com acesso · Membro'
+                                                                                : person.user_id ? 'Tem conta, sem acesso à squad' : 'Sem login'}
+                                                                        </span>
+                                                                    </span>
+                                                                    <span className="flex items-center gap-2 whitespace-nowrap">
+                                                                        {access ? (
+                                                                            <button type="button" disabled={busy} aria-label={`Remover acesso de ${person.name} à squad`} onClick={() => void removeSquadMember(squad, access)} className="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:text-rose-600">
+                                                                                <Trash2 size={12} /> Remover acesso
+                                                                            </button>
+                                                                        ) : person.user_id ? (
+                                                                            <button type="button" disabled={busy} aria-label={`Dar acesso de ${person.name} à squad`} onClick={() => void grantSquadAccess(squad, person)} className="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white">
+                                                                                <Plus size={12} /> Dar acesso
+                                                                            </button>
+                                                                        ) : null}
+                                                                        <select
+                                                                            value={person.status}
+                                                                            disabled={busy}
+                                                                            aria-label={`Status de ${person.name}`}
+                                                                            onChange={(e) => void changePersonStatus(squad, person, e.target.value)}
+                                                                            className="px-2 py-1 text-[11px] rounded-md border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+                                                                        >
+                                                                            <option value="active">{PERSON_STATUS_LABEL.active}</option>
+                                                                            <option value="on_leave">{PERSON_STATUS_LABEL.on_leave}</option>
+                                                                            <option value="terminated">{PERSON_STATUS_LABEL.terminated}</option>
+                                                                        </select>
+                                                                    </span>
+                                                                </li>
+                                                            );
+                                                        })}
+                                                        {personsWithAccountOnly.map((member) => (
                                                             <li key={member.id} className="flex items-center justify-between gap-3 text-[11px] text-zinc-700 dark:text-zinc-300">
                                                                 <span className="truncate">
-                                                                    {member.name} <span className="text-zinc-400">· {member.email} · {member.squad_role === 'lead' ? 'Líder' : 'Membro'}</span>
+                                                                    {member.name}{' '}
+                                                                    <span className="text-zinc-400">
+                                                                        · {member.email} · {member.squad_role === 'lead' ? 'Com acesso · Líder' : 'Com acesso · Membro'} · sem cadastro de pessoa
+                                                                    </span>
                                                                 </span>
                                                                 <button type="button" disabled={busy} aria-label={`Remover ${member.name} da squad`} onClick={() => void removeSquadMember(squad, member)} className="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-300 hover:text-rose-600">
-                                                                    <Trash2 size={12} /> Remover
+                                                                    <Trash2 size={12} /> Remover acesso
                                                                 </button>
                                                             </li>
                                                         ))}
                                                     </ul>
                                                 )}
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Adicionar quem já tem conta na organização</p>
                                                 <div className="flex flex-wrap gap-2">
                                                     <select value={addMemberUserId} onChange={(e) => setAddMemberUserId(e.target.value)} className={inputClass} aria-label="Membro da organização para adicionar">
                                                         <option value="">Selecionar membro…</option>
@@ -647,31 +720,7 @@ export function OrgAdminPanel({
                                             </div>
 
                                             <div className="space-y-1.5">
-                                                <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Cadastro de Pessoas</p>
-                                                {personList.length === 0 ? (
-                                                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">Nenhuma pessoa cadastrada nesta squad.</p>
-                                                ) : (
-                                                    <ul className="space-y-1">
-                                                        {personList.map((person) => (
-                                                            <li key={person.id} className="flex items-center justify-between gap-3 text-[11px] text-zinc-700 dark:text-zinc-300">
-                                                                <span className="truncate">
-                                                                    {person.name} <span className="text-zinc-400">· {person.email}{person.job_title ? ` · ${person.job_title}` : ''}</span>
-                                                                </span>
-                                                                <select
-                                                                    value={person.status}
-                                                                    disabled={busy}
-                                                                    aria-label={`Status de ${person.name}`}
-                                                                    onChange={(e) => void changePersonStatus(squad, person, e.target.value)}
-                                                                    className="px-2 py-1 text-[11px] rounded-md border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
-                                                                >
-                                                                    <option value="active">{PERSON_STATUS_LABEL.active}</option>
-                                                                    <option value="on_leave">{PERSON_STATUS_LABEL.on_leave}</option>
-                                                                    <option value="terminated">{PERSON_STATUS_LABEL.terminated}</option>
-                                                                </select>
-                                                            </li>
-                                                        ))}
-                                                    </ul>
-                                                )}
+                                                <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Cadastrar pessoa (com ou sem login)</p>
                                                 <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto_auto] gap-2">
                                                     <input value={personName} onChange={(e) => setPersonName(e.target.value)} placeholder="Nome da pessoa" className={inputClass} />
                                                     <input type="email" value={personEmail} onChange={(e) => setPersonEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
@@ -684,6 +733,12 @@ export function OrgAdminPanel({
                                                         <option value="staff">Staff</option>
                                                     </select>
                                                 </div>
+                                                <select value={personUserId} onChange={(e) => setPersonUserId(e.target.value)} className={inputClass} aria-label="Vincular conta existente (opcional)">
+                                                    <option value="">Sem vínculo de conta (cadastro sem login)</option>
+                                                    {members.map((m) => (
+                                                        <option key={m.user_id} value={m.user_id}>{m.name} ({m.email}) — já tem conta</option>
+                                                    ))}
+                                                </select>
                                                 <button type="button" disabled={busy || !personName.trim() || !personEmail.trim()} onClick={() => void createPerson(squad)} className={buttonClass}>
                                                     <Plus size={14} /> Cadastrar pessoa
                                                 </button>
