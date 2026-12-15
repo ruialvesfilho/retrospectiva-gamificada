@@ -203,7 +203,7 @@ export const salas = pgTable(
     {
         id: text('id').primaryKey(),
         // NOT NULL desde a Fase 1/6: backfill da migração legada + criação via API sempre vinculam.
-    organizationId: text('organization_id').notNull(),
+        organizationId: text('organization_id').notNull(),
         squadId: text('squad_id').notNull(),
         name: text('name').notNull(),
         theme: text('theme').notNull().default('deploy'),

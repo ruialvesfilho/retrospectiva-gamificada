@@ -43,5 +43,5 @@
 ## 7. Gates e publicação
 
 - [x] 7.1 Rodar `npm run lint`, `npm test` (suíte atual + novos testes) e `npm run build` verdes; verificar contagem de testes ≥ baseline de 60.
-- [ ] 7.2 Publicar com `./script/release.sh "..." --deploy` (commit, push, deploy na VM com backup PG prévio); verificar `/api/health` 200 interno e público (`database: postgres`) e logs sem erros.
-- [ ] 7.3 Smoke em produção: convite sem `MAIL_*` continua por link manual; entrada por domínio com conta de teste descartável (criada e removida ao fim, incluindo memberships criados); rename de squad/organização de teste revertido; verificar contagens de volta à base e `salas` inalterado.
+- [x] 7.2 Publicar com `./script/release.sh "..." --deploy` (commit, push, deploy na VM com backup PG prévio); verificar `/api/health` 200 interno e público (`database: postgres`) e logs sem erros.
+- [x] 7.3 Smoke em produção: convite sem `MAIL_*` continua por link manual; entrada por domínio com conta de teste descartável (criada e removida ao fim, incluindo memberships criados); rename de squad/organização de teste revertido; verificar contagens de volta à base e `salas` inalterado.
