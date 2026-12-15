@@ -14,6 +14,7 @@ export interface AppConfig {
   googleClientSecret: string;
   appUrl: string;
   jwtSecret: Uint8Array;
+  databaseUrl: string;
 }
 
 const rawSecret = process.env.JWT_SECRET?.trim() || fallbackJwtSecret;
@@ -27,4 +28,7 @@ export const appConfig: AppConfig = {
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || '',
   appUrl: process.env.APP_URL?.trim() || 'http://localhost:3000',
   jwtSecret: new TextEncoder().encode(rawSecret),
+  databaseUrl:
+    process.env.DATABASE_URL?.trim() ||
+    'postgres://retro:retro_dev@localhost:5433/retrolabs_dev',
 };

@@ -8,6 +8,7 @@ import { ClosureOverlay } from './components/ClosureOverlay';
 import { HeaderBar } from './components/HeaderBar';
 import { LobbyStage } from './components/LobbyStage';
 import { RoomBrowser } from './components/RoomBrowser';
+import type { OrgSummary, SquadSummary } from './components/OrgAdminPanel';
 import { StageStepper } from './components/StageStepper';
 import { SummaryStage } from './components/SummaryStage';
 import { VotingStage } from './components/VotingStage';
@@ -22,6 +23,24 @@ import type {
 } from './shared/retroTypes';
 import { retroAudio } from './utils/soundEffects';
 
+const ORG_STORAGE_KEY = 'retrolabs.organizationId';
+
+function squadStorageKey(organizationId: string): string {
+  return `retrolabs.squadId:${organizationId}`;
+}
+
+function userIdFromToken(token: string): string | null {
+  try {
+    const payloadPart = token.split('.')[1];
+    if (!payloadPart) return null;
+    const base64 = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64)) as { userId?: string };
+    return payload.userId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 interface ToastMessage {
   id: number;
   text: string;
@@ -32,6 +51,15 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [organizations, setOrganizations] = useState<OrgSummary[]>([]);
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
+  const [squads, setSquads] = useState<SquadSummary[]>([]);
+  const [squadId, setSquadId] = useState<string | null>(null);
+  const [contextVersion, setContextVersion] = useState(0);
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('invite'),
+  );
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -63,6 +91,94 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3400);
   }, []);
+
+  const loadContext = useCallback(async (authToken: string) => {
+    try {
+      const orgRes = await fetch('/api/organizations', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!orgRes.ok) return;
+      const data = (await orgRes.json()) as { organizations: OrgSummary[] };
+      const orgs = data.organizations ?? [];
+      setOrganizations(orgs);
+      const storedOrg = window.localStorage.getItem(ORG_STORAGE_KEY);
+      const chosenOrg = orgs.find((o) => o.id === storedOrg) ?? orgs[0];
+      if (!chosenOrg) {
+        setOrganizationId(null);
+        setSquads([]);
+        setSquadId(null);
+        return;
+      }
+      setOrganizationId(chosenOrg.id);
+      window.localStorage.setItem(ORG_STORAGE_KEY, chosenOrg.id);
+
+      const squadRes = await fetch(`/api/organizations/${chosenOrg.id}/squads`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (squadRes.ok) {
+        const squadData = (await squadRes.json()) as { squads: SquadSummary[] };
+        const list = (squadData.squads ?? []).filter((s) => !s.archived_at);
+        setSquads(list);
+        const storedSquad = window.localStorage.getItem(squadStorageKey(chosenOrg.id));
+        const chosenSquad = list.find((s) => s.id === storedSquad) ?? list[0];
+        setSquadId(chosenSquad?.id ?? null);
+        if (chosenSquad) {
+          window.localStorage.setItem(squadStorageKey(chosenOrg.id), chosenSquad.id);
+        }
+      }
+    } catch {
+      // Contexto é opcional para a sessão; falhas são ignoradas silenciosamente.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      void loadContext(token);
+    }
+  }, [token, contextVersion, loadContext]);
+
+  const handleSelectOrganization = useCallback((id: string) => {
+    window.localStorage.setItem(ORG_STORAGE_KEY, id);
+    setOrganizationId(id);
+    setContextVersion((v) => v + 1);
+  }, []);
+
+  const handleSelectSquad = useCallback(
+    (id: string) => {
+      setSquadId(id || null);
+      if (organizationId && id) {
+        window.localStorage.setItem(squadStorageKey(organizationId), id);
+      }
+    },
+    [organizationId],
+  );
+
+  // Aceitar convite recebido por link (?invite=...) logo após o login.
+  useEffect(() => {
+    if (!token || !inviteToken) return;
+    const invite = inviteToken;
+    setInviteToken(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url.toString());
+    void fetch('/api/organizations/invitations/accept', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ token: invite }),
+    })
+      .then(async (r) => {
+        const data = (await r.json().catch(() => ({}))) as { error?: string };
+        if (!r.ok) throw new Error(data.error || 'Não foi possível aceitar o convite.');
+        pushToast('Convite aceito! Você já faz parte da organização.', 'success');
+        setContextVersion((v) => v + 1);
+      })
+      .catch((err) => {
+        pushToast(err instanceof Error ? err.message : 'Não foi possível aceitar o convite.', 'error');
+      });
+  }, [token, inviteToken, pushToast]);
 
   // Support Google OAuth callback (?code=...) and ?autostart=1 test entry
   useEffect(() => {
@@ -99,6 +215,7 @@ export default function App() {
           if (data.token && data.user) {
             setToken(data.token);
             setUser(data.user);
+            setUserId(userIdFromToken(data.token));
             window.history.replaceState({}, '', '/');
           } else if (data.error) {
             pushToast(data.error, 'error');
@@ -124,21 +241,28 @@ export default function App() {
           });
         })
         .then((r) => r.json())
-        .then(async (authData: { token?: string; user?: UserProfile }) => {
+        .then(async (authData: { token?: string; user?: UserProfile; userId?: string; organizationId?: string; squadId?: string }) => {
           if (!authData.token || !authData.user) return;
           setToken(authData.token);
           setUser(authData.user);
+          setUserId(authData.userId ?? userIdFromToken(authData.token));
+          if (authData.organizationId) {
+            setOrganizationId(authData.organizationId);
+            window.localStorage.setItem(ORG_STORAGE_KEY, authData.organizationId);
+          }
           const roomRes = await fetch('/api/rooms', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${authData.token}`,
+              ...(authData.organizationId ? { 'x-organization-id': authData.organizationId } : {}),
             },
             body: JSON.stringify({
               name: 'Sprint 42 — Core & Observabilidade',
               theme: 'deploy',
               previousRoomId: null,
               maxVotesPerUser: 3,
+              squadId: authData.squadId,
             }),
           });
           if (roomRes.ok) {
@@ -211,6 +335,7 @@ export default function App() {
   const { snapshot, connectionState, loading, sendEvent } = useRetroSocket({
     roomId: activeRoomId,
     token,
+    organizationId,
     onToast: pushToast,
     onBossDefeated: triggerVictoryConfetti,
     onRoomClosed: (closedAt) => {
@@ -298,6 +423,11 @@ export default function App() {
     setClosureCountdown(null);
     setToken(null);
     setUser(null);
+    setUserId(null);
+    setOrganizations([]);
+    setOrganizationId(null);
+    setSquads([]);
+    setSquadId(null);
   };
 
   return (
@@ -327,6 +457,7 @@ export default function App() {
           onAuthenticated={(nextToken, nextUser) => {
             setToken(nextToken);
             setUser(nextUser);
+            setUserId(userIdFromToken(nextToken));
             if (pendingRoomId) {
               enterRoom(pendingRoomId);
             }
@@ -336,6 +467,15 @@ export default function App() {
         <RoomBrowser
           token={token}
           user={user}
+          userId={userId}
+          organizations={organizations}
+          organizationId={organizationId}
+          onSelectOrganization={handleSelectOrganization}
+          squads={squads}
+          squadId={squadId}
+          onSelectSquad={handleSelectSquad}
+          organizationRole={organizations.find((o) => o.id === organizationId)?.role}
+          onContextChanged={() => setContextVersion((v) => v + 1)}
           darkMode={darkMode}
           onToggleTheme={() => setDarkMode((d) => !d)}
           onLogout={handleLogout}
@@ -357,6 +497,16 @@ export default function App() {
           <HeaderBar
             room={snapshot.room}
             participants={snapshot.participants}
+            organizationName={
+              organizations.length > 1
+                ? organizations.find((o) => o.id === organizationId)?.name
+                : undefined
+            }
+            squadName={
+              squads.length > 1
+                ? squads.find((s) => s.id === snapshot.room.squadId)?.name
+                : undefined
+            }
             isFacilitator={snapshot.room.facilitatorEmail === user.email}
             connectionState={connectionState}
             darkMode={darkMode}

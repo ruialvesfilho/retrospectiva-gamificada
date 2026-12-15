@@ -3,22 +3,24 @@ import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { appConfig } from './server/config.ts';
-import { initDatabase } from './server/database.ts';
+import { runMigrations } from './server/db/migrate.ts';
 import { authRouter } from './server/routes/authRouter.ts';
 import { roomRouter } from './server/routes/roomRouter.ts';
+import { organizationRouter } from './server/routes/organizationRouter.ts';
 import { initWebSocketServer } from './server/wsManager.ts';
 
 async function bootstrap() {
-  initDatabase();
+  await runMigrations();
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, sqlite: 'WAL' });
+    res.json({ ok: true, database: 'postgres' });
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/organizations', organizationRouter);
   app.use('/api/rooms', roomRouter);
 
   const httpServer = http.createServer(app);

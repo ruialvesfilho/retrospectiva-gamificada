@@ -6,6 +6,7 @@ export type SocketConnectionState = 'connecting' | 'connected' | 'reconnecting' 
 interface UseRetroSocketOptions {
   roomId: string | null;
   token: string | null;
+  organizationId?: string | null;
   onToast?: (msg: string, tone?: 'info' | 'success' | 'error') => void;
   onBossDefeated?: () => void;
   onRoomClosed?: (closedAt: string) => void;
@@ -16,6 +17,7 @@ interface UseRetroSocketOptions {
 export function useRetroSocket({
   roomId,
   token,
+  organizationId,
   onToast,
   onBossDefeated,
   onRoomClosed,
@@ -36,7 +38,10 @@ export function useRetroSocket({
     setLoading(true);
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
-        headers: { Authorization: ['Bearer', token].join(' ') },
+        headers: {
+          Authorization: ['Bearer', token].join(' '),
+          ...(organizationId ? { 'x-organization-id': organizationId } : {}),
+        },
       });
       if (res.ok) {
         const data = (await res.json()) as RoomSnapshot;
@@ -45,7 +50,7 @@ export function useRetroSocket({
     } finally {
       setLoading(false);
     }
-  }, [roomId, token]);
+  }, [roomId, token, organizationId]);
 
   useEffect(() => {
     if (!roomId || !token) {
@@ -78,6 +83,7 @@ export function useRetroSocket({
           headers: {
             Authorization: ['Bearer', token].join(' '),
             'Content-Type': 'application/json',
+            ...(organizationId ? { 'x-organization-id': organizationId } : {}),
           },
           body: JSON.stringify({ roomId }),
         });
@@ -152,7 +158,7 @@ export function useRetroSocket({
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [roomId, token, fetchInitialSnapshot]);
+  }, [roomId, token, organizationId, fetchInitialSnapshot]);
 
   const sendEvent = useCallback((type: string, payload: Record<string, unknown> = {}) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {

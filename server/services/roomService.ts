@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
-import { getDb } from '../database.ts';
 import {
   calculateStreakMultiplier,
   computeBossHp,
@@ -38,9 +36,18 @@ import type {
   VoteTargetRecord,
   VoteTargetType,
 } from '../../src/shared/retroTypes.ts';
+import { queryAll, queryOne, execute } from '../db/pool.ts';
+
+export interface RoomScope {
+  organizationId: string;
+  squadId?: string;
+}
 
 interface RawRoomRow {
   id: string;
+  organization_id: string | null;
+  squad_id: string | null;
+  facilitator_user_id: string | null;
   name: string;
   theme: string;
   stage: number;
@@ -94,27 +101,32 @@ function alertLevelToInt(level: AlertLevel): number {
   return idx < 0 ? 0 : idx;
 }
 
-export function listRooms(db: DatabaseSync = getDb()): RoomSummary[] {
-  const rows = db
-    .prepare(
+export async function listRooms(db?: string, scope?: RoomScope): Promise<RoomSummary[]> {
+  const filters: string[] = [];
+  const filterParams: unknown[] = [];
+  if (scope?.organizationId) {
+    filterParams.push(scope.organizationId);
+    filters.push(`s.organization_id = $${filterParams.length}`);
+  }
+  if (scope?.squadId) {
+    filterParams.push(scope.squadId);
+    filters.push(`s.squad_id = $${filterParams.length}`);
+  }
+  const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
+  const rows = (await queryAll<RawRoomRow & { active_participants: number; total_participants: number; action_count: number; completed_action_count: number; facilitator_name: string | null }>(
       `
     SELECT s.*,
+      COALESCE(fu.name, fp.name, s.facilitator_email) as facilitator_name,
       (SELECT COUNT(*) FROM participantes p WHERE p.sala_id = s.id AND p.connected = 1) as active_participants,
       (SELECT COUNT(*) FROM participantes p WHERE p.sala_id = s.id) as total_participants,
       (SELECT COUNT(*) FROM plano_acao a WHERE a.sala_id = s.id) as action_count,
       (SELECT COUNT(*) FROM plano_acao a WHERE a.sala_id = s.id AND a.completed = 1) as completed_action_count
     FROM salas s
+    LEFT JOIN users fu ON fu.id = s.facilitator_user_id
+    LEFT JOIN participantes fp ON fp.sala_id = s.id AND fp.email = s.facilitator_email
+    ${whereClause}
     ORDER BY s.created_at DESC
-  `,
-    )
-    .all() as unknown as Array<
-      RawRoomRow & {
-        active_participants: number;
-        total_participants: number;
-        action_count: number;
-        completed_action_count: number;
-      }
-    >;
+  `, filterParams, db));
 
   return rows.map((r) => ({
     id: r.id,
@@ -122,6 +134,8 @@ export function listRooms(db: DatabaseSync = getDb()): RoomSummary[] {
     theme: (r.theme in RETRO_THEMES ? r.theme : 'deploy') as ThemeId,
     stage: Math.min(6, Math.max(1, r.stage)) as StageNumber,
     facilitatorEmail: r.facilitator_email,
+    facilitatorName: r.facilitator_name ?? r.facilitator_email,
+    facilitatorUserId: r.facilitator_user_id,
     previousRoomId: r.previous_room_id,
     streakMultiplier: r.streak_multiplier,
     maxVotesPerUser: r.max_votes_per_user,
@@ -136,16 +150,19 @@ export function listRooms(db: DatabaseSync = getDb()): RoomSummary[] {
   }));
 }
 
-export function createRoom(
+export async function createRoom(
   params: {
     name: string;
     theme: ThemeId;
     previousRoomId?: string | null;
     maxVotesPerUser?: number;
     facilitator: UserProfile;
+    organizationId?: string;
+    squadId?: string;
+    facilitatorUserId?: string;
   },
-  db: DatabaseSync = getDb(),
-): RoomMetadata {
+  db?: string,
+): Promise<RoomMetadata> {
   const id = `sprint-${crypto.randomBytes(4).toString('hex')}`;
   const now = new Date().toISOString();
   const cleanName = params.name.trim();
@@ -159,16 +176,22 @@ export function createRoom(
   let streakReason = 'Sem sprint anterior vinculada';
   let previousRoomId: string | null = null;
 
-  if (params.previousRoomId) {
-    const prevRoom = db
-      .prepare('SELECT id FROM salas WHERE id = ?')
-      .get(params.previousRoomId) as { id: string } | undefined;
+  if (!params.organizationId || !params.squadId) {
+    throw new Error('Organização e squad são obrigatórias para criar a retrospectiva.');
+  }
 
-    if (prevRoom) {
+  const facilitatorUserRow = params.facilitatorUserId
+    ? { id: params.facilitatorUserId }
+    : (await queryOne<{ id: string }>('SELECT id FROM users WHERE email = $1', [params.facilitator.email], db));
+  const facilitatorUserId = facilitatorUserRow?.id ?? null;
+
+  if (params.previousRoomId) {
+    const prevRoom = (await queryOne<{ id: string; organization_id: string | null; squad_id: string | null }>('SELECT id, organization_id, squad_id FROM salas WHERE id = $1', [params.previousRoomId], db));
+
+    // Streak e vínculo só dentro da mesma squad da nova sala.
+    if (prevRoom && prevRoom.organization_id === params.organizationId && prevRoom.squad_id === params.squadId) {
       previousRoomId = prevRoom.id;
-      const prevActions = db
-        .prepare('SELECT completed FROM plano_acao WHERE sala_id = ?')
-        .all(prevRoom.id) as Array<{ completed: number }>;
+      const prevActions = (await queryAll<{ completed: number }>('SELECT completed FROM plano_acao WHERE sala_id = $1', [prevRoom.id], db));
 
       const streak = calculateStreakMultiplier(
         prevActions.map((a) => ({ completed: Boolean(a.completed) })),
@@ -178,57 +201,53 @@ export function createRoom(
     }
   }
 
-  db.prepare(`
+  await execute(`
     INSERT INTO salas (
       id, name, theme, stage, facilitator_email, previous_room_id,
       streak_multiplier, streak_reason, max_votes_per_user,
       prep_minutes, execution_minutes, timer_remaining_sec, timer_running, timer_updated_at,
       stage_started_at,
       topic_timer_title, topic_timer_remaining_sec, topic_timer_running, topic_timer_updated_at,
-      boss_hp, boss_max_hp, boss_defeated, power_up_damage, xp_earned, created_at
-    ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 15, 60, 3600, 0, ?, ?, NULL, 480, 0, ?, 100, 100, 0, 0, 0, ?)
-  `).run(
-    id,
-    cleanName,
-    validTheme,
-    params.facilitator.email,
-    previousRoomId,
-    streakMultiplier,
-    streakReason,
-    maxVotes,
-    Date.now(),
-    Date.now(),
-    now,
-    now,
-  );
+      boss_hp, boss_max_hp, boss_defeated, power_up_damage, xp_earned, created_at,
+      organization_id, squad_id, facilitator_user_id
+    ) VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, 15, 60, 3600, 0, $9, $10, NULL, 480, 0, $11, 100, 100, 0, 0, 0, $12, $13, $14, $15)
+  `, [id, cleanName, validTheme, params.facilitator.email, previousRoomId, streakMultiplier, streakReason, maxVotes, Date.now(), Date.now(), Date.now(), now, params.organizationId, params.squadId, facilitatorUserId], db);
 
-  joinOrUpdateParticipant(id, params.facilitator, true, db);
-  const created = getRoomRow(id, db);
+  await joinOrUpdateParticipant(id, params.facilitator, true, db, facilitatorUserId ?? undefined);
+  const created = await getRoomRow(id, db);
   if (!created) {
     throw new Error('Falha ao criar sala');
   }
   return mapRoomRow(created);
 }
 
-export function deleteRoom(
+export async function deleteRoom(
   roomId: string,
   requesterEmail: string,
-  db: DatabaseSync = getDb(),
-): 'deleted' | 'not_found' | 'forbidden' {
-  const result = db
-    .prepare('DELETE FROM salas WHERE id = ? AND facilitator_email = ?')
-    .run(roomId, requesterEmail);
+  db?: string,
+): Promise<'deleted' | 'not_found' | 'forbidden'> {
+  const changes = await execute('DELETE FROM salas WHERE id = $1 AND facilitator_email = $2', [roomId, requesterEmail], db);
 
-  if (result.changes > 0) {
+  if (changes > 0) {
     return 'deleted';
   }
 
-  const roomExists = db.prepare('SELECT 1 FROM salas WHERE id = ?').get(roomId);
+  const roomExists = (await queryOne('SELECT 1 FROM salas WHERE id = $1', [roomId], db));
   return roomExists ? 'forbidden' : 'not_found';
 }
 
-export function getRoomRow(roomId: string, db: DatabaseSync = getDb()): RawRoomRow | null {
-  const row = db.prepare('SELECT * FROM salas WHERE id = ?').get(roomId) as RawRoomRow | undefined;
+export async function getRoomRow(roomId: string, db?: string): Promise<RawRoomRow | null> {
+  const row = (await queryOne<RawRoomRow>('SELECT * FROM salas WHERE id = $1', [roomId], db));
+  return row ?? null;
+}
+
+/** Linha da sala apenas quando ela pertence à organização informada. */
+export async function getRoomRowInScope(
+  roomId: string,
+  organizationId: string,
+  db?: string,
+): Promise<RawRoomRow | null> {
+  const row = (await queryOne<RawRoomRow>('SELECT * FROM salas WHERE id = $1 AND organization_id = $2', [roomId, organizationId], db));
   return row ?? null;
 }
 
@@ -236,16 +255,14 @@ export function getRoomRow(roomId: string, db: DatabaseSync = getDb()): RawRoomR
  * True when the room has been closed (retrospective ended). All mutations must be
  * rejected while this holds; snapshot/export reads remain available.
  */
-export function isRoomClosed(roomId: string, db: DatabaseSync = getDb()): boolean {
-  const row = db.prepare('SELECT closed_at FROM salas WHERE id = ?').get(roomId) as
-    | { closed_at: string | null }
-    | undefined;
+export async function isRoomClosed(roomId: string, db?: string): Promise<boolean> {
+  const row = (await queryOne<{ closed_at: string | null }>('SELECT closed_at FROM salas WHERE id = $1', [roomId], db));
   return Boolean(row?.closed_at);
 }
 
 /** Throws when the room is closed; use at the start of any mutation entry point. */
-export function assertRoomOpen(roomId: string, db: DatabaseSync = getDb()): void {
-  if (isRoomClosed(roomId, db)) {
+export async function assertRoomOpen(roomId: string, db?: string): Promise<void> {
+  if (await isRoomClosed(roomId, db)) {
     throw new Error('Esta retrospectiva foi encerrada e está disponível apenas para leitura.');
   }
 }
@@ -254,12 +271,12 @@ export function assertRoomOpen(roomId: string, db: DatabaseSync = getDb()): void
  * Facilitator-only closure restricted to stage 6. Idempotent: a repeated close keeps
  * the original `closed_at` timestamp and returns it unchanged.
  */
-export function closeRoom(
+export async function closeRoom(
   roomId: string,
   requesterEmail: string,
-  db: DatabaseSync = getDb(),
-): { closedAt: string; alreadyClosed: boolean } {
-  const room = getRoomRow(roomId, db);
+  db?: string,
+): Promise<{ closedAt: string; alreadyClosed: boolean }> {
+  const room = await getRoomRow(roomId, db);
   if (!room) throw new Error('Sala não encontrada.');
   if (room.facilitator_email !== requesterEmail) {
     throw new Error('Apenas o facilitador pode encerrar a retrospectiva.');
@@ -272,13 +289,11 @@ export function closeRoom(
   }
 
   const closedAt = new Date().toISOString();
-  const result = db
-    .prepare('UPDATE salas SET closed_at = ? WHERE id = ? AND closed_at IS NULL')
-    .run(closedAt, roomId);
+  const changes = await execute('UPDATE salas SET closed_at = $1 WHERE id = $2 AND closed_at IS NULL', [closedAt, roomId], db);
 
-  if (result.changes === 0) {
+  if (changes === 0) {
     // Lost a race; read the winner's timestamp.
-    const current = getRoomRow(roomId, db);
+    const current = await getRoomRow(roomId, db);
     return { closedAt: current?.closed_at ?? closedAt, alreadyClosed: true };
   }
   return { closedAt, alreadyClosed: false };
@@ -291,6 +306,9 @@ function mapRoomRow(r: RawRoomRow): RoomMetadata {
     theme: (r.theme in RETRO_THEMES ? r.theme : 'deploy') as ThemeId,
     stage: Math.min(6, Math.max(1, r.stage)) as StageNumber,
     facilitatorEmail: r.facilitator_email,
+    facilitatorUserId: r.facilitator_user_id,
+    organizationId: r.organization_id,
+    squadId: r.squad_id,
     previousRoomId: r.previous_room_id,
     streakMultiplier: r.streak_multiplier,
     streakReason: r.streak_reason,
@@ -337,78 +355,64 @@ function mapRoomRow(r: RawRoomRow): RoomMetadata {
   };
 }
 
-export function joinOrUpdateParticipant(
+export async function joinOrUpdateParticipant(
   roomId: string,
   user: UserProfile,
   connected: boolean,
-  db: DatabaseSync = getDb(),
-): void {
-  const existing = db
-    .prepare('SELECT id FROM participantes WHERE sala_id = ? AND email = ?')
-    .get(roomId, user.email) as { id: string } | undefined;
+  db?: string,
+  linkedUserId?: string,
+): Promise<void> {
+  const resolvedUserId =
+    linkedUserId ??
+    (await queryOne<{ id: string }>('SELECT id FROM users WHERE email = $1', [user.email], db))?.id ??
+    null;
+  const existing = (await queryOne<{ id: string }>('SELECT id FROM participantes WHERE sala_id = $1 AND email = $2', [roomId, user.email], db));
 
   if (existing) {
-    db.prepare(
-      'UPDATE participantes SET name = ?, avatar = ?, connected = ? WHERE id = ?',
-    ).run(user.name, user.avatar, connected ? 1 : 0, existing.id);
+    await execute(
+      'UPDATE participantes SET name = $1, avatar = $2, connected = $3, user_id = COALESCE($4, user_id) WHERE id = $5', [user.name, user.avatar, connected ? 1 : 0, resolvedUserId, existing.id], db);
     return;
   }
 
-  db.prepare(`
-    INSERT INTO participantes (id, sala_id, email, name, avatar, connected, status, battery, commit_message, cluster_moves_count, joined_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'idle', 80, '', 0, ?)
-  `).run(
-    `part-${crypto.randomBytes(5).toString('hex')}`,
-    roomId,
-    user.email,
-    user.name,
-    user.avatar,
-    connected ? 1 : 0,
-    new Date().toISOString(),
-  );
+  await execute(`
+    INSERT INTO participantes (id, sala_id, user_id, email, name, avatar, connected, status, battery, commit_message, cluster_moves_count, joined_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'idle', 80, '', 0, $8)
+  `, [`part-${crypto.randomBytes(5).toString('hex')}`, roomId, resolvedUserId, user.email, user.name, user.avatar, connected ? 1 : 0, new Date().toISOString()], db);
 }
 
-export function setParticipantConnection(
+export async function setParticipantConnection(
   roomId: string,
   email: string,
   connected: boolean,
-  db: DatabaseSync = getDb(),
-): void {
-  db.prepare('UPDATE participantes SET connected = ? WHERE sala_id = ? AND email = ?').run(
-    connected ? 1 : 0,
-    roomId,
-    email,
-  );
+  db?: string,
+): Promise<void> {
+  await execute('UPDATE participantes SET connected = $1 WHERE sala_id = $2 AND email = $3', [connected ? 1 : 0, roomId, email], db);
 }
 
-export function setParticipantStatus(
+export async function setParticipantStatus(
   roomId: string,
   email: string,
   status: ParticipantStatus,
-  db: DatabaseSync = getDb(),
-): void {
-  db.prepare('UPDATE participantes SET status = ? WHERE sala_id = ? AND email = ?').run(
-    status,
-    roomId,
-    email,
-  );
+  db?: string,
+): Promise<void> {
+  await execute('UPDATE participantes SET status = $1 WHERE sala_id = $2 AND email = $3', [status, roomId, email], db);
 }
 
-export function recalculateRoomBossAndXp(roomId: string, db: DatabaseSync = getDb()): {
+export async function recalculateRoomBossAndXp(roomId: string, db?: string): Promise<{
   bossHp: number;
   bossDefeated: boolean;
   xpEarned: number;
-} {
-  const room = getRoomRow(roomId, db);
+}> {
+  const room = await getRoomRow(roomId, db);
   if (!room) {
     return { bossHp: 100, bossDefeated: false, xpEarned: 0 };
   }
 
-  const cardCount = (db.prepare('SELECT COUNT(*) as c FROM cards WHERE sala_id = ?').get(roomId) as { c: number }).c;
-  const clusterCount = (db.prepare('SELECT COUNT(*) as c FROM clusters WHERE sala_id = ?').get(roomId) as { c: number }).c;
-  const totalVotes = (db.prepare('SELECT COUNT(*) as c FROM votos WHERE sala_id = ?').get(roomId) as { c: number }).c;
-  const actionCount = (db.prepare('SELECT COUNT(*) as c FROM plano_acao WHERE sala_id = ?').get(roomId) as { c: number }).c;
-  const rotiCount = (db.prepare('SELECT COUNT(*) as c FROM roti_votos WHERE sala_id = ?').get(roomId) as { c: number }).c;
+  const cardCount = ((await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM cards WHERE sala_id = $1', [roomId], db))!).c;
+  const clusterCount = ((await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM clusters WHERE sala_id = $1', [roomId], db))!).c;
+  const totalVotes = ((await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM votos WHERE sala_id = $1', [roomId], db))!).c;
+  const actionCount = ((await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM plano_acao WHERE sala_id = $1', [roomId], db))!).c;
+  const rotiCount = ((await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM roti_votos WHERE sala_id = $1', [roomId], db))!).c;
 
   const boss = computeBossHp({
     cardCount,
@@ -431,36 +435,31 @@ export function recalculateRoomBossAndXp(roomId: string, db: DatabaseSync = getD
     (boss.defeated ? 120 : 0);
   const xpEarned = Math.round(baseXp * room.streak_multiplier);
 
-  db.prepare(
-    'UPDATE salas SET boss_hp = ?, boss_defeated = ?, xp_earned = ? WHERE id = ?',
-  ).run(boss.hp, boss.defeated ? 1 : 0, xpEarned, roomId);
+  await execute(
+    'UPDATE salas SET boss_hp = $1, boss_defeated = $2, xp_earned = $3 WHERE id = $4', [boss.hp, boss.defeated ? 1 : 0, xpEarned, roomId], db);
 
   return { bossHp: boss.hp, bossDefeated: boss.defeated, xpEarned };
 }
 
-export function setRoomStage(
+export async function setRoomStage(
   roomId: string,
   requesterEmail: string,
   stage: StageNumber,
-  db: DatabaseSync = getDb(),
-): RoomMetadata {
-  const room = getRoomRow(roomId, db);
+  db?: string,
+): Promise<RoomMetadata> {
+  const room = await getRoomRow(roomId, db);
   if (!room) throw new Error('Sala não encontrada.');
-  assertRoomOpen(roomId, db);
+  await assertRoomOpen(roomId, db);
   if (room.facilitator_email !== requesterEmail) {
     throw new Error('Apenas o facilitador pode alterar a etapa da retrospectiva.');
   }
 
   const clampedStage = Math.min(6, Math.max(1, stage)) as StageNumber;
   // Each stage restarts its own budget clock; pacing compares against this.
-  db.prepare('UPDATE salas SET stage = ?, stage_started_at = ? WHERE id = ?').run(
-    clampedStage,
-    Date.now(),
-    roomId,
-  );
-  db.prepare("UPDATE participantes SET status = 'idle' WHERE sala_id = ?").run(roomId);
-  recalculateRoomBossAndXp(roomId, db);
-  return mapRoomRow(getRoomRow(roomId, db)!);
+  await execute('UPDATE salas SET stage = $1, stage_started_at = $2 WHERE id = $3', [clampedStage, Date.now(), roomId], db);
+  await execute("UPDATE participantes SET status = 'idle' WHERE sala_id = $1", [roomId], db);
+  await recalculateRoomBossAndXp(roomId, db);
+  return mapRoomRow((await getRoomRow(roomId, db))!);
 }
 
 /**
@@ -470,12 +469,12 @@ export function setRoomStage(
  *
  * Returns true when this call actually started the timer.
  */
-export function ensureRoomTimerStartedOnFirstEntry(
+export async function ensureRoomTimerStartedOnFirstEntry(
   roomId: string,
   requesterEmail: string,
-  db: DatabaseSync = getDb(),
-): boolean {
-  const room = getRoomRow(roomId, db);
+  db?: string,
+): Promise<boolean> {
+  const room = await getRoomRow(roomId, db);
   if (!room) return false;
   if (room.facilitator_email !== requesterEmail) return false;
   if (room.stage !== 1) return false;
@@ -483,28 +482,25 @@ export function ensureRoomTimerStartedOnFirstEntry(
 
   const now = Date.now();
   // Conditional update keeps concurrent first loads idempotent.
-  const result = db
-    .prepare(
+  const changes = await execute(
       `UPDATE salas
-       SET timer_started_at = ?, timer_remaining_sec = execution_minutes * 60,
-           timer_running = 1, timer_updated_at = ?
-       WHERE id = ? AND timer_started_at IS NULL`,
-    )
-    .run(now, now, roomId);
+       SET timer_started_at = $1, timer_remaining_sec = execution_minutes * 60,
+           timer_running = 1, timer_updated_at = $2
+       WHERE id = $3 AND timer_started_at IS NULL`, [now, now, roomId], db);
 
-  return result.changes > 0;
+  return changes > 0;
 }
 
-export function controlExecutionTimer(
+export async function controlExecutionTimer(
   roomId: string,
   requesterEmail: string,
   action: 'start' | 'pause' | 'reset' | 'extend',
-  db: DatabaseSync = getDb(),
+  db?: string,
   extendBySec = 300,
-): void {
-  const room = getRoomRow(roomId, db);
+): Promise<void> {
+  const room = await getRoomRow(roomId, db);
   if (!room) throw new Error('Sala não encontrada.');
-  assertRoomOpen(roomId, db);
+  await assertRoomOpen(roomId, db);
   if (room.facilitator_email !== requesterEmail) {
     throw new Error('Apenas o facilitador controla o cronômetro principal.');
   }
@@ -517,29 +513,25 @@ export function controlExecutionTimer(
   );
 
   if (action === 'start') {
-    db.prepare(
-      'UPDATE salas SET timer_remaining_sec = ?, timer_running = 1, timer_updated_at = ? WHERE id = ?',
-    ).run(currentRem, now, roomId);
+    await execute(
+      'UPDATE salas SET timer_remaining_sec = $1, timer_running = 1, timer_updated_at = $2 WHERE id = $3', [currentRem, now, roomId], db);
   } else if (action === 'pause') {
-    db.prepare(
-      'UPDATE salas SET timer_remaining_sec = ?, timer_running = 0, timer_updated_at = ? WHERE id = ?',
-    ).run(currentRem, now, roomId);
+    await execute(
+      'UPDATE salas SET timer_remaining_sec = $1, timer_running = 0, timer_updated_at = $2 WHERE id = $3', [currentRem, now, roomId], db);
   } else if (action === 'extend') {
     // Recovery action: add time to the shared session countdown. Extending
     // re-opens the alert ladder so the new window alerts again.
     const extended = Math.min(room.execution_minutes * 60 * 2, currentRem + Math.max(60, extendBySec));
-    db.prepare(
-      'UPDATE salas SET timer_remaining_sec = ?, timer_running = 1, timer_updated_at = ?, timer_alert_level = 0 WHERE id = ?',
-    ).run(extended, now, roomId);
+    await execute(
+      'UPDATE salas SET timer_remaining_sec = $1, timer_running = 1, timer_updated_at = $2, timer_alert_level = 0 WHERE id = $3', [extended, now, roomId], db);
   } else {
     // Reset makes every alert level eligible again for the new countdown.
-    db.prepare(
-      'UPDATE salas SET timer_remaining_sec = ?, timer_running = 0, timer_updated_at = ?, timer_alert_level = 0 WHERE id = ?',
-    ).run(room.execution_minutes * 60, now, roomId);
+    await execute(
+      'UPDATE salas SET timer_remaining_sec = $1, timer_running = 0, timer_updated_at = $2, timer_alert_level = 0 WHERE id = $3', [room.execution_minutes * 60, now, roomId], db);
   }
 }
 
-export function controlTopicTimer(
+export async function controlTopicTimer(
   roomId: string,
   requesterEmail: string,
   action: 'start' | 'pause' | 'reset' | 'select_topic' | 'shorten',
@@ -549,11 +541,11 @@ export function controlTopicTimer(
     title?: string | null;
     durationSec?: number;
   },
-  db: DatabaseSync = getDb(),
-): void {
-  const room = getRoomRow(roomId, db);
+  db?: string,
+): Promise<void> {
+  const room = await getRoomRow(roomId, db);
   if (!room) throw new Error('Sala não encontrada.');
-  assertRoomOpen(roomId, db);
+  await assertRoomOpen(roomId, db);
   if (room.facilitator_email !== requesterEmail) {
     throw new Error('Apenas o facilitador controla o timer do tópico.');
   }
@@ -571,35 +563,30 @@ export function controlTopicTimer(
     const cardId = payload?.cardId ?? null;
     // A group topic identifies the group; only fall back to a card when no group given.
     // A new topic restarts the alert ladder for the topic timer.
-    db.prepare(
+    await execute(
       `UPDATE salas
-       SET active_topic_card_id = ?, active_topic_cluster_id = ?, topic_timer_title = ?,
-           topic_timer_remaining_sec = ?, topic_timer_running = 1, topic_timer_updated_at = ?,
+       SET active_topic_card_id = $1, active_topic_cluster_id = $2, topic_timer_title = $3,
+           topic_timer_remaining_sec = $4, topic_timer_running = 1, topic_timer_updated_at = $5,
            topic_alert_level = 0
-       WHERE id = ?`,
-    ).run(clusterId ? null : cardId, clusterId, payload?.title ?? null, dur, now, roomId);
+       WHERE id = $6`, [clusterId ? null : cardId, clusterId, payload?.title ?? null, dur, now, roomId], db);
   } else if (action === 'shorten') {
     // Recovery action: trim the current topic timer so discussion wraps sooner.
     const target = Math.min(1800, Math.max(60, payload?.durationSec ?? 180));
     const nextRemaining = Math.min(currentRem, target);
-    db.prepare(
+    await execute(
       `UPDATE salas
-       SET topic_timer_remaining_sec = ?, topic_timer_running = 1, topic_timer_updated_at = ?,
+       SET topic_timer_remaining_sec = $1, topic_timer_running = 1, topic_timer_updated_at = $2,
            topic_alert_level = 0
-       WHERE id = ?`,
-    ).run(nextRemaining, now, roomId);
+       WHERE id = $3`, [nextRemaining, now, roomId], db);
   } else if (action === 'start') {
-    db.prepare(
-      'UPDATE salas SET topic_timer_remaining_sec = ?, topic_timer_running = 1, topic_timer_updated_at = ? WHERE id = ?',
-    ).run(currentRem, now, roomId);
+    await execute(
+      'UPDATE salas SET topic_timer_remaining_sec = $1, topic_timer_running = 1, topic_timer_updated_at = $2 WHERE id = $3', [currentRem, now, roomId], db);
   } else if (action === 'pause') {
-    db.prepare(
-      'UPDATE salas SET topic_timer_remaining_sec = ?, topic_timer_running = 0, topic_timer_updated_at = ? WHERE id = ?',
-    ).run(currentRem, now, roomId);
+    await execute(
+      'UPDATE salas SET topic_timer_remaining_sec = $1, topic_timer_running = 0, topic_timer_updated_at = $2 WHERE id = $3', [currentRem, now, roomId], db);
   } else {
-    db.prepare(
-      'UPDATE salas SET topic_timer_remaining_sec = 480, topic_timer_running = 0, topic_timer_updated_at = ?, topic_alert_level = 0 WHERE id = ?',
-    ).run(now, roomId);
+    await execute(
+      'UPDATE salas SET topic_timer_remaining_sec = 480, topic_timer_running = 0, topic_timer_updated_at = $1, topic_alert_level = 0 WHERE id = $2', [now, roomId], db);
   }
 }
 
@@ -627,15 +614,15 @@ export interface AlertConfigUpdate {
  * Updates the room's alert configuration. Facilitator-only, rejected when the
  * room is closed. Persists thresholds as JSON so participants share one config.
  */
-export function updateAlertConfig(
+export async function updateAlertConfig(
   roomId: string,
   requesterEmail: string,
   update: AlertConfigUpdate,
-  db: DatabaseSync = getDb(),
-): AlertConfig {
-  const room = getRoomRow(roomId, db);
+  db?: string,
+): Promise<AlertConfig> {
+  const room = await getRoomRow(roomId, db);
   if (!room) throw new Error('Sala não encontrada.');
-  assertRoomOpen(roomId, db);
+  await assertRoomOpen(roomId, db);
   if (room.facilitator_email !== requesterEmail) {
     throw new Error('Apenas o facilitador configura os alertas da retrospectiva.');
   }
@@ -655,16 +642,10 @@ export function updateAlertConfig(
   const stageBudgetAlertsEnabled =
     update.stageBudgetAlertsEnabled ?? Boolean(room.stage_budget_alerts_enabled);
 
-  db.prepare(
+  await execute(
     `UPDATE salas
-     SET alert_sound_enabled = ?, stage_budget_alerts_enabled = ?, alert_thresholds_json = ?
-     WHERE id = ?`,
-  ).run(
-    soundEnabled ? 1 : 0,
-    stageBudgetAlertsEnabled ? 1 : 0,
-    JSON.stringify(nextThresholds),
-    roomId,
-  );
+     SET alert_sound_enabled = $1, stage_budget_alerts_enabled = $2, alert_thresholds_json = $3
+     WHERE id = $4`, [soundEnabled ? 1 : 0, stageBudgetAlertsEnabled ? 1 : 0, JSON.stringify(nextThresholds), roomId], db);
 
   return { soundEnabled, stageBudgetAlertsEnabled, thresholds: nextThresholds };
 }
@@ -674,13 +655,10 @@ export function updateAlertConfig(
  * now. Persists the emitted level so a level never fires twice for the same
  * countdown, and skips closed rooms entirely.
  */
-export function evaluateTimerAlerts(db: DatabaseSync = getDb()): TimerAlertRecord[] {
-  const rows = db
-    .prepare(
+export async function evaluateTimerAlerts(db?: string): Promise<TimerAlertRecord[]> {
+  const rows = (await queryAll<RawRoomRow>(
       `SELECT * FROM salas
-       WHERE closed_at IS NULL AND (timer_running = 1 OR topic_timer_running = 1)`,
-    )
-    .all() as unknown as RawRoomRow[];
+       WHERE closed_at IS NULL AND (timer_running = 1 OR topic_timer_running = 1)`, [], db));
 
   const alerts: TimerAlertRecord[] = [];
 
@@ -700,17 +678,13 @@ export function evaluateTimerAlerts(db: DatabaseSync = getDb()): TimerAlertRecor
       const lastLevel = intToAlertLevel(room.timer_alert_level);
       const level = resolveAlertLevel(remaining, thresholds, lastLevel);
       if (level !== 'none') {
-        db.prepare('UPDATE salas SET timer_alert_level = ? WHERE id = ?').run(
-          alertLevelToInt(level),
-          room.id,
-        );
+        await execute('UPDATE salas SET timer_alert_level = $1 WHERE id = $2', [alertLevelToInt(level), room.id], db);
         alerts.push({ roomId: room.id, timer: 'room', level, remainingSec: remaining });
       }
       // Reaching zero stops the countdown (spec: the timer stops at zero).
       if (remaining <= 0) {
-        db.prepare(
-          'UPDATE salas SET timer_remaining_sec = 0, timer_running = 0, timer_updated_at = ? WHERE id = ?',
-        ).run(Date.now(), room.id);
+        await execute(
+          'UPDATE salas SET timer_remaining_sec = 0, timer_running = 0, timer_updated_at = $1 WHERE id = $2', [Date.now(), room.id], db);
       }
     }
 
@@ -723,17 +697,13 @@ export function evaluateTimerAlerts(db: DatabaseSync = getDb()): TimerAlertRecor
       const lastLevel = intToAlertLevel(room.topic_alert_level);
       const level = resolveAlertLevel(remaining, topicThresholds, lastLevel);
       if (level !== 'none') {
-        db.prepare('UPDATE salas SET topic_alert_level = ? WHERE id = ?').run(
-          alertLevelToInt(level),
-          room.id,
-        );
+        await execute('UPDATE salas SET topic_alert_level = $1 WHERE id = $2', [alertLevelToInt(level), room.id], db);
         alerts.push({ roomId: room.id, timer: 'topic', level, remainingSec: remaining });
       }
       // Reaching zero stops the topic countdown too.
       if (remaining <= 0) {
-        db.prepare(
-          'UPDATE salas SET topic_timer_remaining_sec = 0, topic_timer_running = 0, topic_timer_updated_at = ? WHERE id = ?',
-        ).run(Date.now(), room.id);
+        await execute(
+          'UPDATE salas SET topic_timer_remaining_sec = 0, topic_timer_running = 0, topic_timer_updated_at = $1 WHERE id = $2', [Date.now(), room.id], db);
       }
     }
   }
@@ -746,13 +716,10 @@ export function evaluateTimerAlerts(db: DatabaseSync = getDb()): TimerAlertRecor
  * stage, tracked in `stage_budget_alert_stage`. Skipped for closed rooms and
  * when the facilitator disabled stage-budget alerts.
  */
-export function evaluateStageBudgetAlerts(db: DatabaseSync = getDb()): StageBudgetAlertRecord[] {
-  const rows = db
-    .prepare(
+export async function evaluateStageBudgetAlerts(db?: string): Promise<StageBudgetAlertRecord[]> {
+  const rows = (await queryAll<RawRoomRow>(
       `SELECT * FROM salas
-       WHERE closed_at IS NULL AND stage_budget_alerts_enabled = 1`,
-    )
-    .all() as unknown as RawRoomRow[];
+       WHERE closed_at IS NULL AND stage_budget_alerts_enabled = 1`, [], db));
 
   const now = Date.now();
   const alerts: StageBudgetAlertRecord[] = [];
@@ -775,10 +742,7 @@ export function evaluateStageBudgetAlerts(db: DatabaseSync = getDb()): StageBudg
 
     if (!result) continue;
 
-    db.prepare('UPDATE salas SET stage_budget_alert_stage = ? WHERE id = ?').run(
-      result.stage,
-      room.id,
-    );
+    await execute('UPDATE salas SET stage_budget_alert_stage = $1 WHERE id = $2', [result.stage, room.id], db);
     alerts.push({
       roomId: room.id,
       stage: result.stage,
@@ -790,66 +754,41 @@ export function evaluateStageBudgetAlerts(db: DatabaseSync = getDb()): StageBudg
   return alerts;
 }
 
-export function submitRotiVote(
+export async function submitRotiVote(
   roomId: string,
   email: string,
   score: number,
   comment: string,
-  db: DatabaseSync = getDb(),
-): void {
+  db?: string,
+): Promise<void> {
   const safeScore = Math.min(5, Math.max(1, Math.round(score)));
-  assertRoomOpen(roomId, db);
-  const existing = db
-    .prepare('SELECT id FROM roti_votos WHERE sala_id = ? AND participante_email = ?')
-    .get(roomId, email) as { id: string } | undefined;
+  await assertRoomOpen(roomId, db);
+  const existing = (await queryOne<{ id: string }>('SELECT id FROM roti_votos WHERE sala_id = $1 AND participante_email = $2', [roomId, email], db));
 
   if (existing) {
-    db.prepare('UPDATE roti_votos SET score = ?, comment = ? WHERE id = ?').run(
-      safeScore,
-      comment.trim(),
-      existing.id,
-    );
+    await execute('UPDATE roti_votos SET score = $1, comment = $2 WHERE id = $3', [safeScore, comment.trim(), existing.id], db);
   } else {
-    db.prepare(
-      'INSERT INTO roti_votos (id, sala_id, participante_email, score, comment, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(
-      `roti-${crypto.randomBytes(4).toString('hex')}`,
-      roomId,
-      email,
-      safeScore,
-      comment.trim(),
-      new Date().toISOString(),
-    );
+    await execute(
+      'INSERT INTO roti_votos (id, sala_id, participante_email, score, comment, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [`roti-${crypto.randomBytes(4).toString('hex')}`, roomId, email, safeScore, comment.trim(), new Date().toISOString()], db);
   }
 
-  recalculateRoomBossAndXp(roomId, db);
+  await recalculateRoomBossAndXp(roomId, db);
 }
 
-export function getRoomSnapshot(
+export async function getRoomSnapshot(
   roomId: string,
   viewerEmail: string,
-  db: DatabaseSync = getDb(),
-): RoomSnapshot | null {
-  const roomRow = getRoomRow(roomId, db);
+  db?: string,
+): Promise<RoomSnapshot | null> {
+  const roomRow = await getRoomRow(roomId, db);
   if (!roomRow) return null;
 
   const room = mapRoomRow(roomRow);
 
-  const participantRows = db
-    .prepare('SELECT * FROM participantes WHERE sala_id = ? ORDER BY joined_at ASC')
-    .all(roomId) as Array<{
-      email: string;
-      name: string;
-      avatar: string;
-      connected: number;
-      status: string;
-      battery: number;
-      commit_message: string;
-      cluster_moves_count: number;
-      joined_at: string;
-    }>;
+  const participantRows = (await queryAll<{ email: string; user_id: string | null; name: string; avatar: string; connected: number; status: string; battery: number; commit_message: string; cluster_moves_count: number; joined_at: string; }>('SELECT * FROM participantes WHERE sala_id = $1 ORDER BY joined_at ASC', [roomId], db));
 
   const participants: ParticipantRecord[] = participantRows.map((p) => ({
+    userId: p.user_id,
     email: p.email,
     name: p.name,
     avatar: p.avatar as ParticipantRecord['avatar'],
@@ -861,19 +800,7 @@ export function getRoomSnapshot(
     joinedAt: p.joined_at,
   }));
 
-  const kudosRows = db
-    .prepare('SELECT * FROM kudos WHERE sala_id = ? ORDER BY created_at DESC')
-    .all(roomId) as Array<{
-      id: string;
-      sala_id: string;
-      from_email: string;
-      from_name: string;
-      to_email: string;
-      to_name: string;
-      badge: string;
-      message: string;
-      created_at: string;
-    }>;
+  const kudosRows = (await queryAll<{ id: string; sala_id: string; from_email: string; from_name: string; to_email: string; to_name: string; badge: string; message: string; created_at: string; }>('SELECT * FROM kudos WHERE sala_id = $1 ORDER BY created_at DESC', [roomId], db));
 
   const kudos: KudosRecord[] = kudosRows.map((k) => ({
     id: k.id,
@@ -887,17 +814,7 @@ export function getRoomSnapshot(
     createdAt: k.created_at,
   }));
 
-  const clusterRows = db
-    .prepare('SELECT * FROM clusters WHERE sala_id = ? ORDER BY position ASC, created_at ASC')
-    .all(roomId) as Array<{
-      id: string;
-      sala_id: string;
-      column_id: string;
-      title: string;
-      position: number;
-      created_by: string;
-      created_at: string;
-    }>;
+  const clusterRows = (await queryAll<{ id: string; sala_id: string; column_id: string; title: string; position: number; created_by: string; created_at: string; }>('SELECT * FROM clusters WHERE sala_id = $1 ORDER BY position ASC, created_at ASC', [roomId], db));
 
   const clusters: ClusterRecord[] = clusterRows.map((c) => ({
     id: c.id,
@@ -909,33 +826,17 @@ export function getRoomSnapshot(
     createdAt: c.created_at,
   }));
 
-  const cardRows = db
-    .prepare(
+  const cardRows = (await queryAll<{ id: string; sala_id: string; column_id: string; cluster_id: string | null; content: string; author_user_id: string | null; author_email: string; author_name: string; author_avatar: string; position: number; vote_count: number; user_voted: number; created_at: string; }>(
       `
     SELECT c.*,
       (SELECT COUNT(*) FROM votos v
         WHERE v.target_type = 'card' AND v.target_id = c.id) as vote_count,
       (SELECT COUNT(*) FROM votos v
-        WHERE v.target_type = 'card' AND v.target_id = c.id AND v.participante_email = ?) as user_voted
+        WHERE v.target_type = 'card' AND v.target_id = c.id AND v.participante_email = $1) as user_voted
     FROM cards c
-    WHERE c.sala_id = ?
+    WHERE c.sala_id = $2
     ORDER BY c.position ASC, c.created_at ASC
-  `,
-    )
-    .all(viewerEmail, roomId) as Array<{
-      id: string;
-      sala_id: string;
-      column_id: string;
-      cluster_id: string | null;
-      content: string;
-      author_email: string;
-      author_name: string;
-      author_avatar: string;
-      position: number;
-      vote_count: number;
-      user_voted: number;
-      created_at: string;
-    }>;
+  `, [viewerEmail, roomId], db));
 
   const fullCards: CardRecord[] = cardRows.map((c) => ({
     id: c.id,
@@ -943,6 +844,7 @@ export function getRoomSnapshot(
     columnId: c.column_id,
     clusterId: c.cluster_id,
     content: c.content,
+    authorUserId: c.author_user_id,
     authorEmail: c.author_email,
     authorName: c.author_name,
     authorAvatar: c.author_avatar as CardRecord['authorAvatar'],
@@ -953,7 +855,7 @@ export function getRoomSnapshot(
   }));
 
   const voteTargets =
-    room.stage >= 4 ? buildVoteTargets(roomId, viewerEmail, fullCards, clusters, db) : [];
+    room.stage >= 4 ? await buildVoteTargets(roomId, viewerEmail, fullCards, clusters, db) : [];
 
   // Votes cast on a group live on the group, so grouped cards read zero from the
   // card query. Resolve the effective totals before ordering the board.
@@ -962,27 +864,10 @@ export function getRoomSnapshot(
   const visibleCards = redactBoardForUser(orderedCards, room.stage, viewerEmail);
 
   const usedVotes = (
-    db
-      .prepare('SELECT COUNT(*) as c FROM votos WHERE sala_id = ? AND participante_email = ?')
-      .get(roomId, viewerEmail) as { c: number }
+    (await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM votos WHERE sala_id = $1 AND participante_email = $2', [roomId, viewerEmail], db))!
   ).c;
 
-  const actionRows = db
-    .prepare('SELECT * FROM plano_acao WHERE sala_id = ? ORDER BY created_at DESC')
-    .all(roomId) as Array<{
-      id: string;
-      sala_id: string;
-      linked_card_id: string | null;
-      linked_cluster_id: string | null;
-      topic_label: string | null;
-      title: string;
-      acceptance_criteria: string;
-      due_date: string;
-      assignees_json: string;
-      completed: number;
-      created_by: string;
-      created_at: string;
-    }>;
+  const actionRows = (await queryAll<{ id: string; sala_id: string; linked_card_id: string | null; linked_cluster_id: string | null; topic_label: string | null; title: string; acceptance_criteria: string; due_date: string; assignees_json: string; completed: number; created_by: string; created_at: string; }>('SELECT * FROM plano_acao WHERE sala_id = $1 ORDER BY created_at DESC', [roomId], db));
 
   const actions: ActionItemRecord[] = actionRows.map((a) => ({
     id: a.id,
@@ -999,15 +884,7 @@ export function getRoomSnapshot(
     createdAt: a.created_at,
   }));
 
-  const rotiRows = db
-    .prepare('SELECT * FROM roti_votos WHERE sala_id = ? ORDER BY created_at ASC')
-    .all(roomId) as Array<{
-      sala_id: string;
-      participante_email: string;
-      score: number;
-      comment: string;
-      created_at: string;
-    }>;
+  const rotiRows = (await queryAll<{ sala_id: string; participante_email: string; score: number; comment: string; created_at: string; }>('SELECT * FROM roti_votos WHERE sala_id = $1 ORDER BY created_at ASC', [roomId], db));
 
   const roti: RotiRecord[] = rotiRows.map((r) => ({
     roomId: r.sala_id,
@@ -1017,15 +894,7 @@ export function getRoomSnapshot(
     createdAt: r.created_at,
   }));
 
-  const powerUpRows = db
-    .prepare('SELECT * FROM power_ups WHERE sala_id = ? ORDER BY created_at DESC LIMIT 8')
-    .all(roomId) as Array<{
-      id: string;
-      name: string;
-      triggered_by: string;
-      effect: string;
-      created_at: number;
-    }>;
+  const powerUpRows = (await queryAll<{ id: string; name: string; triggered_by: string; effect: string; created_at: number; }>('SELECT * FROM power_ups WHERE sala_id = $1 ORDER BY created_at DESC LIMIT 8', [roomId], db));
 
   const powerUps: PowerUpEvent[] = powerUpRows.map((p) => ({
     id: p.id,
@@ -1062,28 +931,20 @@ export function getRoomSnapshot(
  * Builds the aggregate voting targets for a room: one target per group (cluster),
  * containing its member cards, plus one target per ungrouped card.
  */
-function buildVoteTargets(
+async function buildVoteTargets(
   roomId: string,
   viewerEmail: string,
   cards: CardRecord[],
   clusters: ClusterRecord[],
-  db: DatabaseSync,
-): VoteTargetRecord[] {
+  db: string | undefined,
+): Promise<VoteTargetRecord[]> {
   const counts = new Map<string, { total: number; mine: number }>();
-  const rows = db
-    .prepare(
+  const rows = (await queryAll<{ target_type: VoteTargetType; target_id: string; total: number; mine: number; }>(
       `SELECT target_type, target_id,
               COUNT(*) as total,
-              SUM(CASE WHEN participante_email = ? THEN 1 ELSE 0 END) as mine
-       FROM votos WHERE sala_id = ?
-       GROUP BY target_type, target_id`,
-    )
-    .all(viewerEmail, roomId) as Array<{
-      target_type: VoteTargetType;
-      target_id: string;
-      total: number;
-      mine: number;
-    }>;
+              SUM(CASE WHEN participante_email = $1 THEN 1 ELSE 0 END) as mine
+       FROM votos WHERE sala_id = $2
+       GROUP BY target_type, target_id`, [viewerEmail, roomId], db));
   for (const r of rows) {
     counts.set(`${r.target_type}:${r.target_id}`, { total: r.total, mine: r.mine });
   }

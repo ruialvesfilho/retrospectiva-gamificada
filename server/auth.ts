@@ -2,12 +2,19 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { SignJWT, jwtVerify } from 'jose';
 import { appConfig } from './config.ts';
-import { validateCorporateEmail } from '../src/shared/retroLogic.ts';
+import { normalizeEmailAddress } from './services/identityService.ts';
 import type { AvatarId, UserProfile } from '../src/shared/retroTypes.ts';
 import { AVATAR_OPTIONS } from '../src/shared/retroThemes.ts';
 
 export interface AuthenticatedRequest extends Request {
   user?: UserProfile;
+  userId?: string;
+  organizationId?: string;
+  organizationRole?: string;
+}
+
+export interface SessionUser extends UserProfile {
+  userId?: string;
 }
 
 const VALID_AVATARS = new Set<string>(AVATAR_OPTIONS.map((a) => a.id));
@@ -57,12 +64,13 @@ export function normalizeAvatar(avatar?: string): AvatarId {
   return 'terminal';
 }
 
-export async function issueSessionJwt(profile: UserProfile): Promise<string> {
+export async function issueSessionJwt(profile: UserProfile, userId?: string): Promise<string> {
   return new SignJWT({
     email: profile.email,
     name: profile.name,
     avatar: profile.avatar,
     domain: profile.domain,
+    ...(userId ? { userId } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(profile.email)
@@ -71,13 +79,16 @@ export async function issueSessionJwt(profile: UserProfile): Promise<string> {
     .sign(appConfig.jwtSecret);
 }
 
-export async function verifySessionJwt(token: string): Promise<UserProfile | null> {
+export async function verifySessionJwt(token: string): Promise<SessionUser | null> {
   try {
     const { payload } = await jwtVerify(token, appConfig.jwtSecret);
     if (typeof payload.email !== 'string' || typeof payload.name !== 'string') {
       return null;
     }
-    const validation = validateCorporateEmail(payload.email, appConfig.allowedDomain);
+    // Sem gate global de domínio: o acesso é governado por memberships e
+    // convites das organizações (Fase 1, identity-access). Aqui apenas o
+    // formato do e-mail é validado.
+    const validation = normalizeEmailAddress(payload.email);
     if (!validation.valid) {
       return null;
     }
@@ -86,6 +97,7 @@ export async function verifySessionJwt(token: string): Promise<UserProfile | nul
       name: payload.name.trim() || validation.normalizedEmail.split('@')[0],
       avatar: normalizeAvatar(typeof payload.avatar === 'string' ? payload.avatar : undefined),
       domain: validation.domain,
+      userId: typeof payload.userId === 'string' && payload.userId ? payload.userId : undefined,
     };
   } catch {
     return null;
@@ -99,25 +111,26 @@ export async function requireAuth(
 ): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Token JWT corporativo ausente.' });
+    res.status(401).json({ error: 'Token de acesso ausente.' });
     return;
   }
 
   const token = authHeader.slice('Bearer '.length).trim();
   const user = await verifySessionJwt(token);
   if (!user) {
-    res.status(401).json({ error: 'Sessão inválida ou domínio não autorizado.' });
+    res.status(401).json({ error: 'Sessão inválida.' });
     return;
   }
 
   req.user = user;
+  req.userId = user.userId;
   next();
 }
 
 export async function exchangeGoogleCodeForEmail(
   code: string,
   redirectUri: string,
-): Promise<{ email: string; name: string }> {
+): Promise<{ email: string; name: string; subject: string }> {
   if (!appConfig.googleClientId || !appConfig.googleClientSecret) {
     throw new Error('Credenciais Google OAuth não configuradas no servidor.');
   }
@@ -155,6 +168,7 @@ export async function exchangeGoogleCodeForEmail(
     email?: string;
     verified_email?: boolean;
     name?: string;
+    sub?: string;
   };
 
   if (!userInfo.email || !userInfo.verified_email) {
@@ -164,5 +178,6 @@ export async function exchangeGoogleCodeForEmail(
   return {
     email: userInfo.email,
     name: userInfo.name || userInfo.email.split('@')[0],
+    subject: userInfo.sub ?? '',
   };
 }

@@ -33,6 +33,8 @@ export interface RoomSummary {
   theme: ThemeId;
   stage: StageNumber;
   facilitatorEmail: string;
+  facilitatorName: string;
+  facilitatorUserId: string | null;
   previousRoomId: string | null;
   streakMultiplier: number;
   maxVotesPerUser: number;
@@ -97,6 +99,9 @@ export interface RoomMetadata {
   theme: ThemeId;
   stage: StageNumber;
   facilitatorEmail: string;
+  facilitatorUserId: string | null;
+  organizationId: string | null;
+  squadId: string | null;
   previousRoomId: string | null;
   streakMultiplier: number;
   streakReason: string;
@@ -126,6 +131,7 @@ export interface RoomMetadata {
 }
 
 export interface ParticipantRecord {
+  userId?: string | null;
   email: string;
   name: string;
   avatar: AvatarId;
@@ -165,6 +171,7 @@ export interface CardRecord {
   columnId: string;
   clusterId: string | null;
   content: string;
+  authorUserId?: string | null;
   authorEmail: string;
   authorName: string;
   authorAvatar: AvatarId;

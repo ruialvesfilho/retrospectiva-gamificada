@@ -28,6 +28,8 @@ import { TimerAlertBanner } from './TimerAlertBanner';
 interface HeaderBarProps {
   room: RoomMetadata;
   participants: ParticipantRecord[];
+  organizationName?: string;
+  squadName?: string;
   isFacilitator: boolean;
   connectionState: SocketConnectionState;
   darkMode: boolean;
@@ -54,6 +56,8 @@ function formatClock(totalSec: number): string {
 export function HeaderBar({
   room,
   participants,
+  organizationName,
+  squadName,
   isFacilitator,
   connectionState,
   darkMode,
@@ -144,6 +148,18 @@ export function HeaderBar({
 
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400 font-mono">
               <span className={theme.accentText}>{theme.name}</span>
+              {organizationName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{organizationName}</span>
+                </>
+              )}
+              {squadName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{squadName}</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>Preparo: {room.prepMinutes} min</span>
               <span aria-hidden="true">·</span>

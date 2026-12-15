@@ -17,11 +17,21 @@ import {
 import { RETRO_THEMES } from '../shared/retroThemes';
 import type { RoomSummary, ThemeId, UserProfile } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
+import { OrgAdminPanel, type OrgSummary, type SquadSummary } from './OrgAdminPanel';
 import { ThemeArtwork } from './ThemeVisuals';
 
 interface RoomBrowserProps {
   token: string;
   user: UserProfile;
+  userId?: string | null;
+  organizations: OrgSummary[];
+  organizationId: string | null;
+  onSelectOrganization: (id: string) => void;
+  squads: SquadSummary[];
+  squadId: string | null;
+  onSelectSquad: (id: string) => void;
+  organizationRole?: string;
+  onContextChanged: () => void;
   darkMode: boolean;
   onToggleTheme: () => void;
   onLogout: () => void;
@@ -32,6 +42,15 @@ interface RoomBrowserProps {
 export function RoomBrowser({
   token,
   user,
+  userId,
+  organizations,
+  organizationId,
+  onSelectOrganization,
+  squads,
+  squadId,
+  onSelectSquad,
+  organizationRole,
+  onContextChanged,
   darkMode,
   onToggleTheme,
   onLogout,
@@ -49,6 +68,13 @@ export function RoomBrowser({
   const [roomActionError, setRoomActionError] = useState<string | null>(null);
   const [deletingRoomId, setDeletingRoomId] = useState<string | null>(null);
   const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const isOrgAdmin = organizationRole === 'owner' || organizationRole === 'admin';
+
+  const contextHeaders = useCallback((): Record<string, string> => ({
+    ...(organizationId ? { 'x-organization-id': organizationId } : {}),
+    ...(squadId ? { 'x-squad-id': squadId } : {}),
+  }), [organizationId, squadId]);
   // Tracks whether we already pre-selected a previous room, so an explicit
   // "Não vincular" choice is never overwritten by a later list reload.
   const hasAutoSelectedPreviousRef = useRef(false);
@@ -57,7 +83,7 @@ export function RoomBrowser({
     setLoading(true);
     try {
       const res = await fetch('/api/rooms', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, ...contextHeaders() },
       });
       if (res.ok) {
         const data = (await res.json()) as { rooms: RoomSummary[] };
@@ -73,11 +99,18 @@ export function RoomBrowser({
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, contextHeaders]);
 
   useEffect(() => {
     void loadRooms();
   }, [loadRooms]);
+
+  // Trocar de organização/squad zera a seleção de retrospectiva anterior,
+  // que é escopada à squad ativa.
+  useEffect(() => {
+    hasAutoSelectedPreviousRef.current = false;
+    setPreviousRoomId('');
+  }, [organizationId, squadId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,12 +126,14 @@ export function RoomBrowser({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...(organizationId ? { 'x-organization-id': organizationId } : {}),
         },
         body: JSON.stringify({
           name: name.trim(),
           theme,
           previousRoomId: previousRoomId || null,
           maxVotesPerUser,
+          squadId: squadId || undefined,
         }),
       });
       const data = (await res.json()) as { room?: { id: string }; error?: string };
@@ -125,7 +160,10 @@ export function RoomBrowser({
     try {
       const res = await fetch(`/api/rooms/${encodeURIComponent(room.id)}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(organizationId ? { 'x-organization-id': organizationId } : {}),
+        },
       });
       if (!res.ok) {
         const data = (await res.json()) as { error?: string };
@@ -165,6 +203,31 @@ export function RoomBrowser({
           </div>
 
           <div className="flex items-center gap-3">
+            {organizations.length > 1 && (
+              <select
+                value={organizationId ?? ''}
+                onChange={(e) => onSelectOrganization(e.target.value)}
+                aria-label="Organização ativa"
+                className="px-2 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+              >
+                {organizations.map((org) => (
+                  <option key={org.id} value={org.id}>{org.name}</option>
+                ))}
+              </select>
+            )}
+
+            {isOrgAdmin && organizationId && (
+              <button
+                type="button"
+                onClick={() => setShowAdminPanel((v) => !v)}
+                aria-pressed={showAdminPanel}
+                className="py-2 px-3 rounded-lg border border-zinc-200 dark:border-white/10 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Users size={14} />
+                <span>Organização</span>
+              </button>
+            )}
+
             <div className="hidden sm:flex items-center gap-2.5 text-xs text-zinc-600 dark:text-zinc-300">
               <AvatarIcon avatar={user.avatar} size="sm" />
               <span className="font-medium">{user.name}</span>
@@ -194,6 +257,19 @@ export function RoomBrowser({
       </header>
 
       <main className="relative z-10 max-w-7xl w-full mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {showAdminPanel && isOrgAdmin && organizationId && (
+          <div className="lg:col-span-12">
+            <OrgAdminPanel
+              token={token}
+              organizations={organizations}
+              organizationId={organizationId}
+              squads={squads}
+              onContextChanged={onContextChanged}
+              onClose={() => setShowAdminPanel(false)}
+            />
+          </div>
+        )}
+
         {/* Create Room Column */}
         <section className="lg:col-span-5 bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-white/[0.08] rounded-xl p-6 self-start">
           <div className="mb-5">
@@ -282,6 +358,27 @@ export function RoomBrowser({
                 </div>
               </div>
             </div>
+
+            {squads.length > 1 && (
+              <div>
+                <label
+                  htmlFor="room-squad"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+                >
+                  Squad
+                </label>
+                <select
+                  id="room-squad"
+                  value={squadId ?? ''}
+                  onChange={(e) => onSelectSquad(e.target.value)}
+                  className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
+                >
+                  {squads.map((squad) => (
+                    <option key={squad.id} value={squad.id}>{squad.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -422,18 +519,18 @@ export function RoomBrowser({
                           <span aria-hidden="true">·</span>
                           <span
                             className="inline-flex items-center gap-1 min-w-0"
-                            title={`Facilitador: ${r.facilitatorEmail}`}
-                            aria-label={`Facilitador: ${r.facilitatorEmail}`}
+                            title={`Facilitador: ${r.facilitatorName} (${r.facilitatorEmail})`}
+                            aria-label={`Facilitador: ${r.facilitatorName} (${r.facilitatorEmail})`}
                           >
                             <UserRound size={12} className="shrink-0" />
                             <span className="truncate">
                               Facilitador:{' '}
-                              {isFacilitator ? (
+                              {isFacilitator || (userId && r.facilitatorUserId === userId) ? (
                                 <span className="font-semibold text-zinc-700 dark:text-zinc-200">
                                   você
                                 </span>
                               ) : (
-                                r.facilitatorEmail
+                                `${r.facilitatorName} (${r.facilitatorEmail})`
                               )}
                             </span>
                           </span>

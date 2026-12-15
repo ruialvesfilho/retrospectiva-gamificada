@@ -10,7 +10,14 @@ import {
   normalizeAvatar,
   requireAuth,
 } from '../auth.ts';
-import { validateCorporateEmail } from '../../src/shared/retroLogic.ts';
+import {
+  ensureDevBootstrap,
+  findOrCreateUserForLogin,
+  normalizeEmailAddress,
+  TenancyError,
+  resolveOrganizationContext,
+  updateUserProfile,
+} from '../services/identityService.ts';
 import type { UserProfile } from '../../src/shared/retroTypes.ts';
 import { issueWebSocketTicket } from '../wsManager.ts';
 
@@ -36,9 +43,9 @@ authRouter.post('/mock-login', async (req, res) => {
     avatar?: string;
   };
 
-  const validation = validateCorporateEmail(String(email ?? ''), appConfig.allowedDomain);
+  const validation = normalizeEmailAddress(String(email ?? ''));
   if (!validation.valid) {
-    res.status(403).json({ error: validation.error });
+    res.status(400).json({ error: validation.error });
     return;
   }
 
@@ -56,8 +63,30 @@ authRouter.post('/mock-login', async (req, res) => {
     domain: validation.domain,
   };
 
-  const token = await issueSessionJwt(profile);
-  res.json({ token, user: profile });
+  try {
+    const user = await findOrCreateUserForLogin({
+      email: profile.email,
+      name: profile.name,
+      avatar: profile.avatar,
+      provider: 'mock',
+      subject: validation.normalizedEmail,
+    });
+    const bootstrap = await ensureDevBootstrap(user.id);
+    const token = await issueSessionJwt(profile, user.id);
+    res.json({
+      token,
+      user: profile,
+      userId: user.id,
+      organizationId: bootstrap.organizationId,
+      squadId: bootstrap.squadId,
+    });
+  } catch (err) {
+    if (err instanceof TenancyError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    res.status(500).json({ error: 'Não foi possível entrar no modo de demonstração.' });
+  }
 });
 
 authRouter.get('/google/url', (req, res) => {
@@ -113,9 +142,9 @@ authRouter.post('/google/callback', async (req, res) => {
       callbackRedirectUri,
     );
 
-    const validation = validateCorporateEmail(googleUser.email, appConfig.allowedDomain);
+    const validation = normalizeEmailAddress(googleUser.email);
     if (!validation.valid) {
-      res.status(403).json({ error: validation.error });
+      res.status(400).json({ error: validation.error });
       return;
     }
 
@@ -126,22 +155,46 @@ authRouter.post('/google/callback', async (req, res) => {
       domain: validation.domain,
     };
 
-    const token = await issueSessionJwt(profile);
-    res.json({ token, user: profile });
+    const user = await findOrCreateUserForLogin({
+      email: profile.email,
+      name: profile.name,
+      avatar: profile.avatar,
+      provider: 'google',
+      subject: googleUser.subject,
+    });
+
+    const token = await issueSessionJwt(profile, user.id);
+    res.json({ token, user: profile, userId: user.id });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha na autenticação Google.';
     res.status(400).json({ error: message });
   }
 });
 
-authRouter.post('/ws-ticket', requireAuth, (req: AuthenticatedRequest, res) => {
+authRouter.post('/ws-ticket', requireAuth, async (req: AuthenticatedRequest, res) => {
   const roomId = String(req.body?.roomId ?? '').trim();
   if (!roomId) {
     res.status(400).json({ error: 'Informe a sala para criar a conexão em tempo real.' });
     return;
   }
 
-  const ticket = issueWebSocketTicket(roomId, req.user!);
+  let organizationId: string | undefined;
+  const organizationHeader = req.headers['x-organization-id'];
+  const headerValue = Array.isArray(organizationHeader) ? organizationHeader[0] : organizationHeader;
+  if (headerValue) {
+    if (!req.userId) {
+      res.status(401).json({ error: 'Sessão sem usuário vinculado.' });
+      return;
+    }
+    const context = await resolveOrganizationContext(req.userId, headerValue);
+    if (!context) {
+      res.status(403).json({ error: 'Organização não encontrada.' });
+      return;
+    }
+    organizationId = context.organization.id;
+  }
+
+  const ticket = await issueWebSocketTicket(roomId, req.user!, organizationId, req.userId);
   if (!ticket) {
     res.status(404).json({ error: 'Sala não encontrada.' });
     return;
@@ -150,7 +203,7 @@ authRouter.post('/ws-ticket', requireAuth, (req: AuthenticatedRequest, res) => {
 });
 
 authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
-  res.json({ user: req.user });
+  res.json({ user: req.user, userId: req.userId });
 });
 
 authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -163,6 +216,9 @@ authRouter.put('/profile', requireAuth, async (req: AuthenticatedRequest, res) =
     avatar: avatar ? normalizeAvatar(avatar) : user.avatar,
   };
 
-  const token = await issueSessionJwt(updated);
-  res.json({ token, user: updated });
+  if (req.userId) {
+    await updateUserProfile(req.userId, { name: updated.name, avatar: updated.avatar });
+  }
+  const token = await issueSessionJwt(updated, req.userId);
+  res.json({ token, user: updated, userId: req.userId });
 });

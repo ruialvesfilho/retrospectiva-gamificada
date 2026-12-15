@@ -265,3 +265,49 @@ Ao restringir o `sudo`, lembre-se de que o `controle_financeiro.service` (o outr
 - O login WebSocket usa tickets aleatórios, de uso único e expiração curta; o JWT de sessão não deve ser colocado em URLs.
 - O callback OAuth exige `state` de uso único, validado no servidor e no navegador.
 - O `state` OAuth e os tickets WebSocket são mantidos em memória; o desenho atual pressupõe um único processo. Reinícios invalidam fluxos/tickets pendentes. Se houver escala horizontal no futuro, use armazenamento compartilhado para esses estados.
+
+## Migração SQLite → PostgreSQL (janela de manutenção — Fase 1)
+
+Pré-condições conferidas em 2026-12-14 (somente leitura): banco de produção
+vazio nas 9 tabelas e `foreign_key_check` limpo; backup pré-limpeza mantido em
+`/opt/retrospectivapp/backups/retrospective-20261211T141713Z.sqlite3`.
+
+Ordem exata da janela (não pular etapas):
+
+1. **Provisionar o PostgreSQL na VM** (serviço do sistema, escuta somente em
+   `127.0.0.1`, credenciais apenas no `shared/.env` modo 600):
+   `sudo ./deploy/install.sh` — o script instala o pacote `postgresql`, cria o
+   papel `retro` (com `CREATEDB`, exigido pela suíte de testes do deploy) e o
+   banco `retrolabs`, e acrescenta `DATABASE_URL` ao `shared/.env` se ausente.
+   Conferir `systemctl status postgresql` e `pg_isready -h 127.0.0.1 -p 5432`.
+2. **Backup SQLite completo** (ponto de retorno da migração):
+   `sudo ./deploy/backup.sh` — a partir desta fase o script também gera dump
+   Postgres (`retrolabs-*.pgdump`, retenção de 30 dias) quando o banco existe.
+   Ensaio de restore do dump num banco scratch da VM:
+   `createdb -O retro retrolabs_scratch && pg_restore -d retrolabs_scratch <dump>`.
+3. **Migrar os dados antes de trocar a release** (serviço parado para evitar
+   escrita concorrente): `systemctl stop retrospectivapp`; num checkout
+   temporário da release nova (`git clone` do espelho para `/tmp/mig-checkout`
+   + `npm ci`), rodar:
+   `DATABASE_URL=$(grep ^DATABASE_URL= /opt/retrospectivapp/shared/.env | cut -d= -f2-) npx tsx script/migrate_sqlite_to_pg.ts --sqlite /opt/retrospectivapp/data/retrospective.db --target "$DATABASE_URL" --org-domain "$(grep ^ALLOWED_DOMAIN= /opt/retrospectivapp/shared/.env | cut -d= -f2- | cut -d, -f1)"`.
+   O script aplica as migrations versionadas, imprime as contagens de
+   origem/destino e falha se divergirem. Salas legadas vão para a squad
+   "Legada" da organização do domínio configurado. Sem sucesso aqui, **não**
+   prossiga: reinicie o serviço antigo e aborte a janela.
+4. **Publicar a release nova**: o fluxo normal de release sincroniza o código
+   e roda `deploy.sh`, que executa lint/test/build contra o PostgreSQL, troca
+   o `current` e reinicia o serviço já sobre o Postgres populado.
+5. **Conferir**: health interno e público
+   (`/api/health` → `{"ok":true,"database":"postgres"}`); contagens
+   pós-migração iguais às da etapa 3; smoke test das 6 etapas com uma sala nova.
+
+Critérios de aborto/rollback (qualquer um): health não responde em 20s,
+contagens divergem, logs com erro de conexão SQL, ou smoke test falho.
+Rollback: `systemctl stop retrospectivapp`, restaurar a release anterior
+(`./deploy/rollback.sh`) ou o backup SQLite da etapa 2
+(`./deploy/restore.sh <backup.sqlite3>`), subir e reconferir `/api/health`
+(`{"ok":true,"sqlite":"WAL"}` na release antiga).
+
+O caminho SQLite permanece aposentável apenas após um ciclo de uso real no
+Postgres (decisão em change separada, task 7.4): até lá, `backup.sh` mantém
+os dois backups e o arquivo SQLite fica preservado em `data/` sem escrita.

@@ -1,6 +1,7 @@
 [Unit]
 Description=RetroLabs Sprint Retrospective
-After=network.target
+After=network.target postgresql.service
+Wants=postgresql.service
 
 [Service]
 Type=simple
