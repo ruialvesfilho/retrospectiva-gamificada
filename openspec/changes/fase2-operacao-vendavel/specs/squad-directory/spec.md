@@ -27,3 +27,35 @@ An organization owner/admin SHALL be able to list a squad's members, add an exis
 #### Scenario: Remove squad member preserving history
 - **WHEN** a squad member is removed from the squad
 - **THEN** they no longer participate through that squad, and their past cards, votes and rooms remain recorded
+
+### Requirement: Tribe registration and squad assignment
+
+The system SHALL support tribes as a grouping between organization and squads. An organization owner/admin SHALL be able to create, rename and archive tribes, and SHALL be able to assign a squad to at most one tribe or leave it without a tribe. A squad without a tribe SHALL remain fully usable.
+
+#### Scenario: Squad assigned to a tribe
+- **WHEN** an owner/admin assigns a squad to a tribe
+- **THEN** the squad is listed under that tribe, and tribe-level views and metrics can include it
+
+#### Scenario: Squad without a tribe keeps working
+- **WHEN** a squad has no tribe assigned
+- **THEN** its retrospectives, memberships and history behave exactly as squads with a tribe
+
+#### Scenario: Archive tribe preserves squads
+- **WHEN** a tribe is archived
+- **THEN** its squads remain active (unassigned) with their history intact
+
+### Requirement: Person registry within a squad
+
+The system SHALL maintain a person registry independent of login accounts: each person belongs to exactly one squad of one organization, may optionally link to a login account, and carries employee attributes (name, e-mail, badge, job title, seniority, primary stack, hire date, status). E-mail and badge SHALL be unique per organization when present. A person SHALL be registrable without any login account.
+
+#### Scenario: Register a person without a login account
+- **WHEN** an owner/admin registers a person with squad, name, e-mail and employee attributes but no login link
+- **THEN** the person appears in the squad's registry and can be referenced by future modules (1:1, skills, metrics)
+
+#### Scenario: Link a person to a login account
+- **WHEN** a person is linked to an existing login account
+- **THEN** the system resolves that person's application roles from the account's memberships, and a squad's leader is the linked person holding the squad `lead` role
+
+#### Scenario: Uniqueness within the organization
+- **WHEN** a registration reuses an e-mail or badge already present in the same organization
+- **THEN** the system rejects the registration and keeps the existing record unchanged

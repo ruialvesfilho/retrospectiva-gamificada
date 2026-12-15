@@ -1,3 +1,10 @@
+## 0. Fundação Tribo + cadastro de Pessoas
+
+- [ ] 0.1 Evoluir `server/db/schema.ts` e gerar migration aditiva: tabelas `tribes` e `persons`; em `squads`, `tribe_id` anulável, `mission`, `status` (enum `active|archived`, backfill de `archived_at`) e `updated_at`; aplicar migration em banco de teste e verificar contagens inalteradas e backfill correto.
+- [ ] 0.2 Implementar service + rotas de tribos (criar, listar da organização, renomear, arquivar) e atribuição de tribo à squad (PATCH squad aceitando `tribeId`/`mission`), com guardas owner/admin existentes; verificar testes de API dos cenários da spec (com/sem tribo, arquivar preserva squads).
+- [ ] 0.3 Implementar service + rotas do cadastro de Pessoas (criar/listar/editar por squad; `user_id` opcional; unicidade de e-mail/badge por organização; enums de `seniority`/`status`); verificar testes cobrindo registro sem login, vínculo com conta e rejeição de duplicidade.
+- [ ] 0.4 No `OrgAdminPanel`: seção de tribos (criar/renomear/arquivar), seletor de tribo e campo de missão na squad, e lista mínima de Pessoas por squad com cadastro básico; verificar lint/build e exercício em navegador com mock dev.
+
 ## 1. Convites por e-mail
 
 - [ ] 1.1 Adicionar `nodemailer` como dependência direta e criar `server/services/mailService.ts` com transporte SMTP a partir de `MAIL_HOST`/`MAIL_PORT`/`MAIL_USER`/`MAIL_PASS`/`MAIL_FROM`/`MAIL_SECURE`, `isConfigured()`, envio de convite (assunto/corpo pt-BR com link `/?invite=`) e transporte em memória inspecionável quando `MAIL_TRANSPORT=json`; verificar com `npm run lint` e suíte verde.

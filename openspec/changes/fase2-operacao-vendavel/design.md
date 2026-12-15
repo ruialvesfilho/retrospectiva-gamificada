@@ -10,6 +10,58 @@ A Fase 1 está em produção (PostgreSQL, organizações/squads/memberships, con
 - `OrgAdminPanel` (owner/admin da org ativa) já tem: nova organização, nova squad, lista de squads (arquivar), organizações das quais participa, convite com link. Faltam: membros (org/squad), renames.
 - Transição SQLite encerrada na prática (nenhuma escrita), mas `deploy/backup.sh` ainda gera backup SQLite legado e `config.ts` tem fallback de `DATABASE_URL` de desenvolvimento.
 
+## Modelo de entidades-alvo (Organização → Tribo → Squad → Pessoa)
+
+Modelo aprovado pelo operador em 2026-12-15 para sustentar a tese do produto integrado (PESSOAS, CERIMÔNIAS, DESENVOLVIMENTO, INTELIGÊNCIA sobre a mesma fundação). Nomes em inglês no padrão atual do schema.
+
+### `organizations` (existente, sem novos atributos nesta fase)
+
+`id`, `name`, `slug` (único, imutável), `allowed_email_domains[]`, `created_at`, `archived_at`.
+
+### `tribes` (nova)
+
+| Atributo | Tipo | Regras |
+|---|---|---|
+| `id` | text PK | `tribe_<uuid>` |
+| `organization_id` | text FK → organizations | NOT NULL |
+| `name` | text | NOT NULL, trim, ≤120 |
+| `status` | text | enum `active \| archived`, default `active` |
+| `created_at` / `updated_at` | timestamptz | default now / mantido em updates |
+
+### `squads` (existente + evolução)
+
+| Atributo | Tipo | Regras |
+|---|---|---|
+| `id` | text PK | inalterado |
+| `organization_id` | text FK | NOT NULL (existente) |
+| `tribe_id` | text FK → tribes | **NULLABLE** — squad sem tribo é estado válido |
+| `name` | text | NOT NULL (era `nome_squad`) |
+| `mission` | text | NULLABLE (missão da squad) |
+| `status` | text | enum `active \| archived`, default `active`; **substitui** `archived_at` (backfill na migration) |
+| `created_at` / `updated_at` | timestamptz | `updated_at` novo |
+
+Liderança **não** é campo da squad: o líder é derivado de `squad_members` com `squad_role = 'lead'` (cuja conta vinculada, quando houver, resolve a `Pessoa` líder). Campos `leader`/`leader_email` foram descartados para não duplicar a fonte de papéis.
+
+### `persons` (nova — cadastro de funcionário, distinto da conta de login)
+
+| Atributo | Tipo | Regras |
+|---|---|---|
+| `id` | text PK | `person_<uuid>` |
+| `organization_id` | text FK | NOT NULL |
+| `squad_id` | text FK → squads | NOT NULL — **exatamente uma squad** por pessoa |
+| `user_id` | text FK → users | NULLABLE, único quando presente — vínculo opcional com a conta de login |
+| `name` | text | NOT NULL |
+| `email` | text | NOT NULL, **único por organização** (não conflita com `users.email` global) |
+| `badge_id` | text | NULLABLE, único por organização quando presente (crachá) |
+| `job_title` | text | NULLABLE (cargo) |
+| `seniority` | text | NULLABLE, enum `junior \| mid \| senior \| staff` (assunção revisável) |
+| `primary_stack` | text | NULLABLE (stack principal, texto livre) |
+| `hire_date` | date | NULLABLE (data de contratação) |
+| `status` | text | enum `active \| on_leave \| terminated`, default `active` |
+| `created_at` / `updated_at` | timestamptz | |
+
+Relação com o modelo atual: `persons` é o registro de RH; `organization_memberships`/`squad_members` continuam sendo a fonte de **papéis e acesso** da aplicação (para contas de login). Quando `persons.user_id` está preenchido, a squad da pessoa deve coincidir com suas squad memberships — divergência é inconsistência de cadastro a ser sinalizada na UI futuramente, não bloqueio nesta fase (o módulo PESSOAS aprofundará).
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -70,9 +122,9 @@ Alternativas rejeitadas: transferência de ownership completa (promote a `owner`
 - `config.ts`: se `NODE_ENV=production` e `DATABASE_URL` ausente, o boot falha com erro explícito — o fallback `localhost:5433` continua apenas para desenvolvimento local.
 - `deploy/status.sh` pode exibir a versão do PostgreSQL (cosmético, opcional na implementação).
 
-### D6. Sem migração de dados nem janela de manutenção
+### D6. Migration aditiva para Tribo/Pessoas; deploy normal
 
-Nenhuma tabela/coluna nova é exigida: convites, memberships (org/squad) e renames usam o schema da Fase 1. O deploy é o fluxo normal (`release.sh --deploy`), com rollback pela release anterior.
+A fundação Tribo/Pessoas exige migration versionada **aditiva**: novas tabelas `tribes` e `persons`; em `squads`, colunas `tribe_id` (anulável), `mission`, `status` (backfill a partir de `archived_at`: `archived_at NOT NULL → 'archived'`, demais → `'active'`) e `updated_at`. Nenhuma linha existente é apagada ou reescrita além do backfill de status. Convites, memberships e renames não exigem mudança de schema. O deploy é o fluxo normal (`release.sh --deploy` aplica a migration no boot), com rollback pela release anterior.
 
 ## Risks / Trade-offs
 

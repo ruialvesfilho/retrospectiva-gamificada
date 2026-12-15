@@ -7,6 +7,7 @@ A Fase 1 (fundação multi-tenant sobre PostgreSQL) foi validada em produção c
 - **Convites por e-mail**: ao criar um convite, o sistema envia o link por e-mail transacional quando um remetente está configurado (SMTP via ambiente); sem configuração, o comportamento atual (link copiável no painel) permanece como fallback. Falha de envio nunca invalida o convite.
 - **Entrada por domínio declarado**: organização que declara `allowed_email_domains` passa a receber automaticamente, como `member`, quem se autentica com e-mail verificado daquele domínio (idempotente, sem atribuição automática de squad). Organizações sem domínios declarados continuam exigindo convite (comportamento atual preservado).
 - **Gestão de membros (org e squad)**: owner/admin podem listar membros com papéis, alterar papel de membro da organização, remover membro (histórico preservado) e ver/adicionar/remover membros de uma squad — endpoints administrativos quando faltarem e telas no painel existente.
+- **Fundação Tribo + cadastro de Pessoas**: nova entidade `Tribo` entre organização e squad (`squads.tribe_id` anulável, status em enum) e cadastro mínimo de `Pessoa` por squad (funcionário, com `user_id` opcional vinculando a conta de login), como base dos módulos futuros PESSOAS/CERIMÔNIAS/INTELIGÊNCIA — escopo restrito ao cadastro mínimo, sem telas de módulo.
 - **Renomear organização e squad pela interface**: squad já tem PATCH no backend (falta a UI); organização ganha rename de nome (slug imutável nesta fase).
 - **Aposentadoria do caminho SQLite**: `backup.sh` passa a ser somente PostgreSQL, o runbook marca a transição como encerrada e o boot em produção falha rápido se `DATABASE_URL` estiver ausente (sem cair no fallback de desenvolvimento). O arquivo SQLite histórico permanece preservado em `data/`/`backups/`, sem escrita.
 
@@ -32,7 +33,7 @@ A Fase 1 (fundação multi-tenant sobre PostgreSQL) foi validada em produção c
 
 ## Impact
 
-- **Banco de dados:** nenhuma migration nova obrigatória (memberships já têm `left_at`; convites já persistem token hasheado). Se a listagem de membros exigir índice, criação via migration versionada.
+- **Banco de dados:** migration aditiva para a fundação Tribo/Pessoas (novas tabelas `tribes`/`persons`; `squads.tribe_id`/`mission`/`status`/`updated_at` com backfill de status). Convites e memberships não exigem mudança de schema.
 - **Backend:** novo serviço de envio de e-mail (transporte SMTP configurável por ambiente, com transporte em memória para testes); `ensureDomainOrganizationMemberships` no fluxo de login; endpoints `GET/PATCH/DELETE /api/organizations/:id/members`, `GET .../squads/:id/members` e `PATCH /api/organizations/:id`; `config.ts` falha no boot em produção sem `DATABASE_URL`.
 - **Frontend:** seções no `OrgAdminPanel` existente (membros da organização e da squad, renomear squad/organização); nenhum texto do fluxo de retrospectiva muda.
 - **Deploy/operação:** variáveis `MAIL_*` opcionais no `shared/.env`; `backup.sh` somente PostgreSQL; runbook atualizado. Sem janela de manutenção (sem mudança de schema de dados).
