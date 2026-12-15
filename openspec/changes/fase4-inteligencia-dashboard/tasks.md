@@ -22,5 +22,5 @@
 ## 4. Gates e publicação
 
 - [x] 4.1 Rodar `npm run lint`, `npm test` (suíte atual 69 testes + novos da inteligência) e `npm run build`; tudo deve passar sem regressões.
-- [ ] 4.2 Publicar com `./script/release.sh "..." --deploy` (**somente mediante autorização explícita do operador**, como nas fases anteriores); sem migration. Verificar health interno/público.
-- [ ] 4.3 Smoke somente-leitura em produção com a conta do operador: endpoint por squad (ERP Comercial/Pricing-Rede) responde com a estrutura esperada e `my_role` lead; endpoint consolidado responde para owner; contagens do banco inalteradas (nenhuma escrita). Sincronizar `tasks.md` no git ao concluir.
+- [x] 4.2 Publicar com `./script/release.sh "..." --deploy` (**somente mediante autorização explícita do operador**, como nas fases anteriores); sem migration. Verificar health interno/público.
+- [x] 4.3 Smoke somente-leitura em produção com a conta do operador: endpoint por squad (ERP Comercial/Pricing-Rede) responde com a estrutura esperada e `my_role` lead; endpoint consolidado responde para owner; contagens do banco inalteradas (nenhuma escrita). Sincronizar `tasks.md` no git ao concluir.
