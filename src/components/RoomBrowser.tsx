@@ -17,7 +17,7 @@ import {
 import { RETRO_THEMES } from '../shared/retroThemes';
 import type { RoomSummary, ThemeId, UserProfile } from '../shared/retroTypes';
 import { AvatarIcon } from './AvatarIcon';
-import { OrgAdminPanel, type OrgSummary, type SquadSummary } from './OrgAdminPanel';
+import { OrgAdminPanel, type OrgSummary, type SquadSummary, type TribeSummary } from './OrgAdminPanel';
 import { ThemeArtwork } from './ThemeVisuals';
 
 interface RoomBrowserProps {
@@ -28,6 +28,7 @@ interface RoomBrowserProps {
   organizationId: string | null;
   onSelectOrganization: (id: string) => void;
   squads: SquadSummary[];
+  tribes: TribeSummary[];
   squadId: string | null;
   onSelectSquad: (id: string) => void;
   organizationRole?: string;
@@ -47,6 +48,7 @@ export function RoomBrowser({
   organizationId,
   onSelectOrganization,
   squads,
+  tribes,
   squadId,
   onSelectSquad,
   organizationRole,
@@ -306,6 +308,7 @@ export function RoomBrowser({
               organizations={organizations}
               organizationId={organizationId}
               squads={squads}
+              tribes={tribes}
               onContextChanged={onContextChanged}
               onClose={() => setShowAdminPanel(false)}
             />

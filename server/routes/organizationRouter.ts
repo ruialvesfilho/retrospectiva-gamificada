@@ -10,17 +10,32 @@ import {
     acceptInvitation,
     addSquadMember,
     archiveSquad,
+    archiveTribe,
+    changeOrganizationMemberRole,
     createInvitation,
     createOrganizationWithOwner,
+    createPerson,
     createSquad,
+    createTribe,
+    listOrganizationMembers,
     listOrganizationsForUser,
+    listPersons,
+    listSquadMembers,
     listSquads,
+    listTribes,
+    removeOrganizationMember,
     removeSquadMember,
-    renameSquad,
+    renameOrganization,
+    renameTribe,
     TenancyError,
+    updatePerson,
+    updateSquad,
     type OrganizationRole,
+    type PersonStatus,
+    type Seniority,
     type SquadRole,
 } from '../services/identityService.ts';
+import { sendInvitationEmail } from '../services/mailService.ts';
 
 export const organizationRouter = Router();
 
@@ -103,7 +118,10 @@ organizationRouter.post(
                 squadRole: asSquadRole(squadRole),
                 createdByUserId: req.userId!,
             });
-            res.status(201).json({ invitation, token });
+            // E-mail é best-effort: falha ou ausência de configuração mantém
+            // o link manual válido (o token continua na resposta para a UI).
+            const mail = await sendInvitationEmail({ to: invitation.email, token });
+            res.status(201).json({ invitation, token, emailDelivered: mail.delivered });
         } catch (err) {
             handleError(res, err, 'Não foi possível criar o convite.');
         }
@@ -116,11 +134,17 @@ organizationRouter.post(
     requireOrganizationContext,
     async (req: AuthenticatedRequest, res) => {
         try {
-            const { name } = (req.body ?? {}) as { name?: string };
+            const { name, tribeId, mission } = (req.body ?? {}) as {
+                name?: string;
+                tribeId?: string | null;
+                mission?: string | null;
+            };
             const squad = await createSquad({
                 organizationId: req.organizationId!,
                 name: String(name ?? ''),
                 actorUserId: req.userId!,
+                tribeId: tribeId ?? null,
+                mission: mission ?? null,
             });
             res.status(201).json({ squad });
         } catch (err) {
@@ -151,12 +175,18 @@ organizationRouter.patch(
     requireOrganizationContext,
     async (req: AuthenticatedRequest, res) => {
         try {
-            const { name } = (req.body ?? {}) as { name?: string };
-            const squad = await renameSquad({
+            const { name, tribeId, mission } = (req.body ?? {}) as {
+                name?: string;
+                tribeId?: string | null;
+                mission?: string | null;
+            };
+            const squad = await updateSquad({
                 organizationId: req.organizationId!,
                 squadId: String(req.params.squadId),
-                name: String(name ?? ''),
                 actorUserId: req.userId!,
+                name,
+                tribeId,
+                mission,
             });
             res.json({ squad });
         } catch (err) {
@@ -224,6 +254,259 @@ organizationRouter.delete(
             res.status(204).end();
         } catch (err) {
             handleError(res, err, 'Não foi possível remover o membro.');
+        }
+    },
+);
+
+// ---------------------------------------------------------------------------
+// Fase 2: tribos, pessoas, membros da organização e rename da organização
+// ---------------------------------------------------------------------------
+
+organizationRouter.patch(
+    '/:organizationId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const { name } = (req.body ?? {}) as { name?: string };
+            const organization = await renameOrganization({
+                organizationId: req.organizationId!,
+                name: String(name ?? ''),
+                actorUserId: req.userId!,
+            });
+            res.json({ organization });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível renomear a organização.');
+        }
+    },
+);
+
+organizationRouter.post(
+    '/:organizationId/tribes',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const { name } = (req.body ?? {}) as { name?: string };
+            const tribe = await createTribe({
+                organizationId: req.organizationId!,
+                name: String(name ?? ''),
+                actorUserId: req.userId!,
+            });
+            res.status(201).json({ tribe });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível criar a tribo.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/tribes',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const tribes = await listTribes(req.organizationId!, req.userId!, {
+                includeArchived: req.query.includeArchived === 'true',
+            });
+            res.json({ tribes });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar as tribos.');
+        }
+    },
+);
+
+organizationRouter.patch(
+    '/:organizationId/tribes/:tribeId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const { name } = (req.body ?? {}) as { name?: string };
+            const tribe = await renameTribe({
+                organizationId: req.organizationId!,
+                tribeId: String(req.params.tribeId),
+                name: String(name ?? ''),
+                actorUserId: req.userId!,
+            });
+            res.json({ tribe });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível renomear a tribo.');
+        }
+    },
+);
+
+organizationRouter.post(
+    '/:organizationId/tribes/:tribeId/archive',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const tribe = await archiveTribe({
+                organizationId: req.organizationId!,
+                tribeId: String(req.params.tribeId),
+                actorUserId: req.userId!,
+            });
+            res.json({ tribe });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível arquivar a tribo.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/members',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const members = await listOrganizationMembers(req.organizationId!, req.userId!);
+            res.json({ members });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar os membros.');
+        }
+    },
+);
+
+organizationRouter.patch(
+    '/:organizationId/members/:targetUserId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const { role } = (req.body ?? {}) as { role?: string };
+            const member = await changeOrganizationMemberRole({
+                organizationId: req.organizationId!,
+                targetUserId: String(req.params.targetUserId),
+                role: role === 'admin' ? 'admin' : 'member',
+                actorUserId: req.userId!,
+            });
+            res.json({ member });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível alterar o papel do membro.');
+        }
+    },
+);
+
+organizationRouter.delete(
+    '/:organizationId/members/:targetUserId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            await removeOrganizationMember({
+                organizationId: req.organizationId!,
+                targetUserId: String(req.params.targetUserId),
+                actorUserId: req.userId!,
+            });
+            res.status(204).end();
+        } catch (err) {
+            handleError(res, err, 'Não foi possível remover o membro.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/squads/:squadId/members',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const members = await listSquadMembers(
+                req.organizationId!,
+                String(req.params.squadId),
+                req.userId!,
+            );
+            res.json({ members });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar os membros da squad.');
+        }
+    },
+);
+
+interface PersonBody {
+    name?: string;
+    email?: string;
+    userId?: string | null;
+    badgeId?: string | null;
+    jobTitle?: string | null;
+    seniority?: Seniority | null;
+    primaryStack?: string | null;
+    hireDate?: string | null;
+    status?: PersonStatus;
+}
+
+organizationRouter.post(
+    '/:organizationId/squads/:squadId/persons',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as PersonBody;
+            const person = await createPerson({
+                organizationId: req.organizationId!,
+                squadId: String(req.params.squadId),
+                actorUserId: req.userId!,
+                name: String(body.name ?? ''),
+                email: String(body.email ?? ''),
+                userId: body.userId ?? null,
+                badgeId: body.badgeId ?? null,
+                jobTitle: body.jobTitle ?? null,
+                seniority: body.seniority ?? null,
+                primaryStack: body.primaryStack ?? null,
+                hireDate: body.hireDate ?? null,
+                status: body.status,
+            });
+            res.status(201).json({ person });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível cadastrar a pessoa.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/squads/:squadId/persons',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const persons = await listPersons(
+                req.organizationId!,
+                String(req.params.squadId),
+                req.userId!,
+            );
+            res.json({ persons });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar as pessoas da squad.');
+        }
+    },
+);
+
+organizationRouter.patch(
+    '/:organizationId/squads/:squadId/persons/:personId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as PersonBody;
+            const person = await updatePerson({
+                organizationId: req.organizationId!,
+                squadId: String(req.params.squadId),
+                actorUserId: req.userId!,
+                personId: String(req.params.personId),
+                name: body.name,
+                email: body.email,
+                userId: body.userId,
+                badgeId: body.badgeId,
+                jobTitle: body.jobTitle,
+                seniority: body.seniority,
+                primaryStack: body.primaryStack,
+                hireDate: body.hireDate,
+                status: body.status,
+            });
+            res.json({ person });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível atualizar a pessoa.');
         }
     },
 );

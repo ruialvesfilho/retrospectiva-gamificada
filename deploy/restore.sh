@@ -1,28 +1,46 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Fase 2: restore somente PostgreSQL, a partir de dump `pg_dump -Fc`
+# (formato gerado por deploy/backup.sh). Para backups SQLite legados
+# (pré-Fase 1), use a release antiga correspondente — ver deploy/README.md.
+
 if [[ $EUID -ne 0 ]]; then
-  echo "Execute como root: sudo ./deploy/restore.sh BACKUP.sqlite3" >&2
+  echo "Execute como root: sudo ./deploy/restore.sh BACKUP.pgdump" >&2
   exit 1
 fi
 
 APP_ROOT="${APP_ROOT:-/opt/retrospectivapp}"
-DATA_DIR="$APP_ROOT/data"
+SHARED_ENV="$APP_ROOT/shared/.env"
 BACKUP="${1:-}"
 
 if [[ -z "$BACKUP" || ! -f "$BACKUP" ]]; then
-  echo "Uso: sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrospective-....sqlite3" >&2
+  echo "Uso: sudo ./deploy/restore.sh /opt/retrospectivapp/backups/retrolabs-....pgdump" >&2
   exit 1
 fi
 
-if [[ ! -f "$DATA_DIR/retrospective.db" ]]; then
-  install -d -o retrospectivapp -g retrospectivapp "$DATA_DIR"
+database_url=""
+if [[ -f "$SHARED_ENV" ]]; then
+  database_url="$(grep -E '^DATABASE_URL=' "$SHARED_ENV" | tail -n 1 | cut -d= -f2- || true)"
+fi
+if [[ -z "$database_url" ]]; then
+  echo "DATABASE_URL não encontrada em $SHARED_ENV; restore abortado." >&2
+  exit 1
+fi
+if ! command -v pg_restore >/dev/null 2>&1; then
+  echo "pg_restore não encontrado neste host; restore abortado." >&2
+  exit 1
 fi
 
 systemctl stop retrospectivapp
-cp -a "$DATA_DIR/retrospective.db" "$DATA_DIR/retrospective.db.restore-pre.$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null || true
-install -o retrospectivapp -g retrospectivapp -m 600 "$BACKUP" "$DATA_DIR/retrospective.db"
+pg_restore --clean --if-exists -d "$database_url" "$BACKUP"
 systemctl start retrospectivapp
 
+for _ in $(seq 1 20); do
+  if curl -fsS "http://127.0.0.1:3000/api/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
 curl -fsS "http://127.0.0.1:3000/api/health"
 echo "Banco restaurado a partir de $BACKUP"

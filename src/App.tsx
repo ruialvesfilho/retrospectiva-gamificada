@@ -8,7 +8,7 @@ import { ClosureOverlay } from './components/ClosureOverlay';
 import { HeaderBar } from './components/HeaderBar';
 import { LobbyStage } from './components/LobbyStage';
 import { RoomBrowser } from './components/RoomBrowser';
-import type { OrgSummary, SquadSummary } from './components/OrgAdminPanel';
+import type { OrgSummary, SquadSummary, TribeSummary } from './components/OrgAdminPanel';
 import { StageStepper } from './components/StageStepper';
 import { SummaryStage } from './components/SummaryStage';
 import { VotingStage } from './components/VotingStage';
@@ -55,6 +55,7 @@ export default function App() {
   const [organizations, setOrganizations] = useState<OrgSummary[]>([]);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
   const [squads, setSquads] = useState<SquadSummary[]>([]);
+  const [tribes, setTribes] = useState<TribeSummary[]>([]);
   const [squadId, setSquadId] = useState<string | null>(null);
   const [contextVersion, setContextVersion] = useState(0);
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
@@ -106,6 +107,7 @@ export default function App() {
       if (!chosenOrg) {
         setOrganizationId(null);
         setSquads([]);
+        setTribes([]);
         setSquadId(null);
         return;
       }
@@ -117,7 +119,7 @@ export default function App() {
       });
       if (squadRes.ok) {
         const squadData = (await squadRes.json()) as { squads: SquadSummary[] };
-        const list = (squadData.squads ?? []).filter((s) => !s.archived_at);
+        const list = (squadData.squads ?? []).filter((s) => s.status !== 'archived');
         setSquads(list);
         const storedSquad = window.localStorage.getItem(squadStorageKey(chosenOrg.id));
         const chosenSquad = list.find((s) => s.id === storedSquad) ?? list[0];
@@ -125,6 +127,16 @@ export default function App() {
         if (chosenSquad) {
           window.localStorage.setItem(squadStorageKey(chosenOrg.id), chosenSquad.id);
         }
+      }
+
+      const tribeRes = await fetch(`/api/organizations/${chosenOrg.id}/tribes`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (tribeRes.ok) {
+        const tribeData = (await tribeRes.json()) as { tribes: TribeSummary[] };
+        setTribes(tribeData.tribes ?? []);
+      } else {
+        setTribes([]);
       }
     } catch {
       // Contexto é opcional para a sessão; falhas são ignoradas silenciosamente.
@@ -427,6 +439,7 @@ export default function App() {
     setOrganizations([]);
     setOrganizationId(null);
     setSquads([]);
+    setTribes([]);
     setSquadId(null);
   };
 
@@ -472,6 +485,7 @@ export default function App() {
           organizationId={organizationId}
           onSelectOrganization={handleSelectOrganization}
           squads={squads}
+          tribes={tribes}
           squadId={squadId}
           onSelectSquad={handleSelectSquad}
           organizationRole={organizations.find((o) => o.id === organizationId)?.role}

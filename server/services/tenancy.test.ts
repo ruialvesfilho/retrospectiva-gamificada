@@ -11,18 +11,31 @@ const {
     acceptInvitation,
     addSquadMember,
     archiveSquad,
+    archiveTribe,
+    changeOrganizationMemberRole,
     createInvitation,
     createOrganizationWithOwner,
+    createPerson,
     createSquad,
+    createTribe,
     ensureDevBootstrap,
+    ensureDomainOrganizationMemberships,
     findOrCreateUserForLogin,
     getMembership,
     getUserByEmail,
+    listOrganizationMembers,
     listOrganizationsForUser,
+    listPersons,
+    listSquadMembers,
     listSquads,
+    listTribes,
+    removeOrganizationMember,
     removeSquadMember,
+    renameOrganization,
     renameSquad,
     resolveOrganizationContext,
+    updatePerson,
+    updateSquad,
     getSquadRole,
 } = await import('./identityService.ts');
 const { exchangeGoogleCodeForEmail, issueSessionJwt, verifySessionJwt } = await import('../auth.ts');
@@ -284,7 +297,7 @@ test('squads: matriz de papéis (member não cria, lead só administra a própri
         { organizationId: org.id, squadId: squadA.id, actorUserId: owner.id },
         db,
     );
-    assert.ok(archived.archived_at);
+    assert.equal(archived.status, 'archived');
 
     const visible = await listSquads(org.id, owner.id, {}, db);
     assert.deepEqual(visible.map((s) => s.id), [squadB.id]);
@@ -354,4 +367,299 @@ test('bootstrap de desenvolvimento é idempotente e dá owner/lead ao usuário',
     assert.equal(second.squadId, first.squadId);
     assert.equal((await getMembership(user.id, first.organizationId, db))?.role, 'owner');
     assert.equal(await getSquadRole(first.organizationId, first.squadId, user.id, db), 'lead');
+});
+
+// --- Fase 2: tribos, pessoas, membros, rename de organização, domínio, e-mail ---
+
+test('fase2: entrada por domínio declarado concede member sem squad; demais casos não concedem', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Empresa Declarada', creatorUserId: owner.id, allowedEmailDomains: ['empresa.com'] },
+        db,
+    );
+    const orgSemDominios = await createOrganizationWithOwner(
+        { name: 'Empresa Sem Dominios', creatorUserId: owner.id },
+        db,
+    );
+    const squad = await createSquad(
+        { organizationId: org.id, name: 'Squad X', actorUserId: owner.id },
+        db,
+    );
+
+    const joao = await createUser('joao@empresa.com', db);
+    const joined = await ensureDomainOrganizationMemberships(joao.id, db);
+    assert.deepEqual(joined, [org.id]);
+    assert.equal((await getMembership(joao.id, org.id, db))?.role, 'member');
+    assert.equal(await getSquadRole(org.id, squad.id, joao.id, db), null);
+
+    // Idempotente e sem rebaixar quem já é owner.
+    assert.deepEqual(await ensureDomainOrganizationMemberships(joao.id, db), []);
+    assert.deepEqual(await ensureDomainOrganizationMemberships(owner.id, db), []);
+    assert.equal((await getMembership(owner.id, org.id, db))?.role, 'owner');
+    assert.equal((await getMembership(owner.id, orgSemDominios.id, db))?.role, 'owner');
+
+    const maria = await createUser('maria@outro.com', db);
+    assert.deepEqual(await ensureDomainOrganizationMemberships(maria.id, db), []);
+    assert.equal(await getMembership(maria.id, org.id, db), null);
+});
+
+test('fase2: tribos agrupam squads, arquivar desvincula e squad sem tribo segue utilizável', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const member = await createUser('membro@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Tribos', creatorUserId: owner.id },
+        db,
+    );
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, member.id, 'member'],
+        db,
+    );
+
+    await assert.rejects(
+        createTribe({ organizationId: org.id, name: 'Tribo Proibida', actorUserId: member.id }, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 403,
+    );
+
+    const tribe = await createTribe({ organizationId: org.id, name: 'Tribo Plataforma', actorUserId: owner.id }, db);
+    assert.equal(tribe.status, 'active');
+    assert.deepEqual((await listTribes(org.id, member.id, {}, db)).map((t) => t.id), [tribe.id]);
+
+    const squad = await createSquad(
+        { organizationId: org.id, name: 'Squad Core', actorUserId: owner.id, tribeId: tribe.id, mission: 'Núcleo da plataforma' },
+        db,
+    );
+    assert.equal(squad.tribe_id, tribe.id);
+    assert.equal(squad.mission, 'Núcleo da plataforma');
+
+    const updated = await updateSquad({
+        organizationId: org.id,
+        squadId: squad.id,
+        actorUserId: owner.id,
+        tribeId: null,
+        mission: 'Missão revisada',
+    }, db);
+    assert.equal(updated.tribe_id, null);
+    assert.equal(updated.mission, 'Missão revisada');
+
+    const reassigned = await updateSquad({
+        organizationId: org.id,
+        squadId: squad.id,
+        actorUserId: owner.id,
+        tribeId: tribe.id,
+    }, db);
+    assert.equal(reassigned.tribe_id, tribe.id);
+
+    const archived = await archiveTribe(
+        { organizationId: org.id, tribeId: tribe.id, actorUserId: owner.id },
+        db,
+    );
+    assert.equal(archived.status, 'archived');
+    const squadAfter = (await listSquads(org.id, owner.id, {}, db)).find((s) => s.id === squad.id);
+    assert.equal(squadAfter?.tribe_id, null);
+    assert.equal(squadAfter?.status, 'active');
+    assert.deepEqual(await listTribes(org.id, owner.id, {}, db), []);
+});
+
+test('fase2: cadastro de Pessoas sem login, vínculo único e unicidade por organização', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Pessoas', creatorUserId: owner.id },
+        db,
+    );
+    const squadA = await createSquad({ organizationId: org.id, name: 'Squad A', actorUserId: owner.id }, db);
+    const squadB = await createSquad({ organizationId: org.id, name: 'Squad B', actorUserId: owner.id }, db);
+
+    const ana = await createPerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        name: 'Ana Ribeiro',
+        email: 'ana@empresa.com',
+        badgeId: 'CR-001',
+        jobTitle: 'Engenheira de Software',
+        seniority: 'senior',
+        primaryStack: 'TypeScript',
+        hireDate: '2023-04-10',
+    }, db);
+    assert.equal(ana.status, 'active');
+    assert.equal(ana.user_id, null);
+    assert.equal(ana.hire_date, '2023-04-10');
+
+    await assert.rejects(
+        createPerson({
+            organizationId: org.id,
+            squadId: squadB.id,
+            actorUserId: owner.id,
+            name: 'Ana Clone',
+            email: 'ANA@empresa.com',
+        }, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 409,
+    );
+    await assert.rejects(
+        createPerson({
+            organizationId: org.id,
+            squadId: squadA.id,
+            actorUserId: owner.id,
+            name: 'Inválido',
+            email: 'inv@empresa.com',
+            seniority: 'wizard' as never,
+        }, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400,
+    );
+
+    const linkedUser = await createUser('carlos@empresa.com', db);
+    const carlos = await createPerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        name: 'Carlos Mota',
+        email: 'carlos.mota@empresa.com',
+        userId: linkedUser.id,
+    }, db);
+    assert.equal(carlos.user_id, linkedUser.id);
+
+    const updated = await updatePerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        personId: ana.id,
+        jobTitle: 'Engenheira Staff',
+        status: 'on_leave',
+    }, db);
+    assert.equal(updated.job_title, 'Engenheira Staff');
+    assert.equal(updated.status, 'on_leave');
+
+    assert.deepEqual(
+        (await listPersons(org.id, squadA.id, owner.id, db)).map((p) => p.id).sort(),
+        [ana.id, carlos.id].sort(),
+    );
+    assert.deepEqual(await listPersons(org.id, squadB.id, owner.id, db), []);
+});
+
+test('fase2: administração de membros da organização com guarda do último owner', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const member = await createUser('membro@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Membros', creatorUserId: owner.id },
+        db,
+    );
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, member.id, 'member'],
+        db,
+    );
+
+    await assert.rejects(
+        listOrganizationMembers(org.id, member.id, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 403,
+    );
+    assert.equal((await listOrganizationMembers(org.id, owner.id, db)).length, 2);
+
+    const promoted = await changeOrganizationMemberRole(
+        { organizationId: org.id, targetUserId: member.id, role: 'admin', actorUserId: owner.id },
+        db,
+    );
+    assert.equal(promoted.role, 'admin');
+
+    await assert.rejects(
+        changeOrganizationMemberRole(
+            { organizationId: org.id, targetUserId: owner.id, role: 'member', actorUserId: owner.id },
+            db,
+        ),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400,
+    );
+    await assert.rejects(
+        removeOrganizationMember(
+            { organizationId: org.id, targetUserId: owner.id, actorUserId: owner.id },
+            db,
+        ),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400,
+    );
+
+    await removeOrganizationMember(
+        { organizationId: org.id, targetUserId: member.id, actorUserId: owner.id },
+        db,
+    );
+    assert.equal(await getMembership(member.id, org.id, db), null);
+    assert.equal((await listOrganizationMembers(org.id, owner.id, db)).length, 1);
+});
+
+test('fase2: rename de organização preserva slug; lista de membros da squad', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono@empresa.com', db);
+    const member = await createUser('membro@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Antiga', creatorUserId: owner.id },
+        db,
+    );
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, member.id, 'member'],
+        db,
+    );
+    const squad = await createSquad({ organizationId: org.id, name: 'Squad Lista', actorUserId: owner.id }, db);
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squad.id,
+        actorUserId: owner.id,
+        targetUserId: member.id,
+        squadRole: 'lead',
+    }, db);
+    const squadMembers = await listSquadMembers(org.id, squad.id, member.id, db);
+    assert.equal(squadMembers.length, 1);
+    assert.equal(squadMembers[0].email, 'membro@empresa.com');
+    assert.equal(squadMembers[0].squad_role, 'lead');
+
+    const renamed = await renameOrganization(
+        { organizationId: org.id, name: 'Org Nova', actorUserId: owner.id },
+        db,
+    );
+    assert.equal(renamed.name, 'Org Nova');
+    assert.equal(renamed.slug, org.slug);
+
+    await assert.rejects(
+        renameOrganization({ organizationId: org.id, name: '   ', actorUserId: owner.id }, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400,
+    );
+    await assert.rejects(
+        renameOrganization({ organizationId: org.id, name: 'Invasor', actorUserId: member.id }, db),
+        (err: unknown) => err instanceof Error && (err as { status?: number }).status === 403,
+    );
+});
+
+test('fase2: e-mail de convite — sem configuração, com transporte em memória e com falha', async () => {
+    const mail = await import('./mailService.ts');
+    const keys = ['MAIL_TRANSPORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM'];
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    const clear = () => { for (const k of keys) delete process.env[k]; };
+    try {
+        clear();
+        assert.equal(mail.isMailConfigured(), false);
+        const notConfigured = await mail.sendInvitationEmail({ to: 'ana@empresa.com', token: 'tok-1' });
+        assert.equal(notConfigured.delivered, false);
+        assert.equal(notConfigured.error, 'not_configured');
+
+        clear();
+        process.env.MAIL_TRANSPORT = 'json';
+        const before = mail.sentMails.length;
+        const delivered = await mail.sendInvitationEmail({ to: 'ana@empresa.com', token: 'tok-2' });
+        assert.equal(delivered.delivered, true);
+        assert.equal(mail.sentMails.length, before + 1);
+        assert.ok(mail.sentMails[before].text.includes('/?invite=tok-2'));
+
+        clear();
+        process.env.MAIL_HOST = '127.0.0.1';
+        process.env.MAIL_PORT = '1';
+        const failed = await mail.sendInvitationEmail({ to: 'ana@empresa.com', token: 'tok-3' });
+        assert.equal(failed.delivered, false);
+        assert.ok(failed.error && failed.error !== 'not_configured');
+    } finally {
+        clear();
+        for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
+    }
 });

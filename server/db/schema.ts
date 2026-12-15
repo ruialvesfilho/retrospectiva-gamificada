@@ -1,6 +1,7 @@
 import {
     doublePrecision,
     bigint,
+    date,
     index,
     integer,
     pgTable,
@@ -76,6 +77,21 @@ export const organizationMemberships = pgTable(
     ],
 );
 
+export const tribes = pgTable(
+    'tribes',
+    {
+        id: text('id').primaryKey(),
+        organizationId: text('organization_id')
+            .notNull()
+            .references(() => organizations.id, { onDelete: 'cascade' }),
+        name: text('name').notNull(),
+        status: text('status').notNull().default('active'), // active | archived
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (t) => [index('tribes_org_idx').on(t.organizationId)],
+);
+
 export const squads = pgTable(
     'squads',
     {
@@ -83,11 +99,20 @@ export const squads = pgTable(
         organizationId: text('organization_id')
             .notNull()
             .references(() => organizations.id, { onDelete: 'cascade' }),
+        tribeId: text('tribe_id').references(() => tribes.id, { onDelete: 'set null' }),
         name: text('name').notNull(),
-        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        mission: text('mission'),
+        status: text('status').notNull().default('active'), // active | archived
+        // Legado da Fase 1: substituído por `status` (backfill na migration 0002);
+        // mantido nullable e sem uso no runtime até limpeza futura.
         archivedAt: timestamp('archived_at', { withTimezone: true }),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     },
-    (t) => [index('squads_org_idx').on(t.organizationId)],
+    (t) => [
+        index('squads_org_idx').on(t.organizationId),
+        index('squads_tribe_idx').on(t.tribeId),
+    ],
 );
 
 export const squadMembers = pgTable(
@@ -110,6 +135,36 @@ export const squadMembers = pgTable(
     (t) => [
         uniqueIndex('squad_members_squad_user_unique').on(t.squadId, t.userId),
         index('squad_members_user_idx').on(t.userId),
+    ],
+);
+
+export const persons = pgTable(
+    'persons',
+    {
+        id: text('id').primaryKey(),
+        organizationId: text('organization_id')
+            .notNull()
+            .references(() => organizations.id, { onDelete: 'cascade' }),
+        squadId: text('squad_id')
+            .notNull()
+            .references(() => squads.id, { onDelete: 'cascade' }),
+        userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+        name: text('name').notNull(),
+        email: text('email').notNull(),
+        badgeId: text('badge_id'),
+        jobTitle: text('job_title'),
+        seniority: text('seniority'), // junior | mid | senior | staff
+        primaryStack: text('primary_stack'),
+        hireDate: date('hire_date'),
+        status: text('status').notNull().default('active'), // active | on_leave | terminated
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (t) => [
+        index('persons_org_squad_idx').on(t.organizationId, t.squadId),
+        uniqueIndex('persons_org_email_unique').on(t.organizationId, t.email),
+        uniqueIndex('persons_org_badge_unique').on(t.organizationId, t.badgeId).where(sql`badge_id IS NOT NULL`),
+        uniqueIndex('persons_user_unique').on(t.userId).where(sql`user_id IS NOT NULL`),
     ],
 );
 

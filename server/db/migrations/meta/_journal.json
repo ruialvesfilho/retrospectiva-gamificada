@@ -15,6 +15,13 @@
       "when": 1797288424154,
       "tag": "0001_tenancy_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797349607661,
+      "tag": "0002_fase2_tribo_pessoa",
+      "breakpoints": true
     }
   ]
 }

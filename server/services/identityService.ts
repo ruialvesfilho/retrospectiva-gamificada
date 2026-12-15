@@ -44,13 +44,20 @@ export interface MembershipRecord {
     role: OrganizationRole;
 }
 
+export type SquadStatus = 'active' | 'archived';
+
 export interface SquadRecord {
     id: string;
     organization_id: string;
+    tribe_id: string | null;
     name: string;
+    mission: string | null;
+    status: SquadStatus;
     created_at: string;
-    archived_at: string | null;
+    updated_at: string;
 }
+
+const SQUAD_COLUMNS = 'id, organization_id, tribe_id, name, mission, status, created_at, updated_at';
 
 export interface SquadMemberRecord {
     id: string;
@@ -373,7 +380,7 @@ export async function createInvitation(
 
     if (input.squadId) {
         const squad = await getSquad(input.organizationId, input.squadId, db);
-        if (!squad || squad.archived_at) {
+        if (!squad || squad.status === 'archived') {
             throw new TenancyError('Squad não encontrada.', 404);
         }
     }
@@ -480,7 +487,7 @@ export async function getSquad(
     db?: string,
 ): Promise<SquadRecord | null> {
     return (await queryOne<SquadRecord>(
-        'SELECT id, organization_id, name, created_at, archived_at FROM squads WHERE id = $1 AND organization_id = $2',
+        'SELECT id, organization_id, tribe_id, name, mission, status, created_at, updated_at FROM squads WHERE id = $1 AND organization_id = $2',
         [squadId, organizationId],
         db,
     )) ?? null;
@@ -531,15 +538,29 @@ async function requireSquadAdmin(
 }
 
 export async function createSquad(
-    input: { organizationId: string; name: string; actorUserId: string },
+    input: {
+        organizationId: string;
+        name: string;
+        actorUserId: string;
+        tribeId?: string | null;
+        mission?: string | null;
+    },
     db?: string,
 ): Promise<SquadRecord> {
     await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
     const cleanName = String(input.name ?? '').trim().slice(0, 120);
     if (!cleanName) throw new TenancyError('Informe o nome da squad.', 400);
+    const tribeId = input.tribeId ? String(input.tribeId) : null;
+    if (tribeId) {
+        const tribe = await getTribe(input.organizationId, tribeId, db);
+        if (!tribe || tribe.status === 'archived') {
+            throw new TenancyError('Tribo não encontrada.', 400);
+        }
+    }
+    const mission = input.mission ? String(input.mission).trim().slice(0, 500) || null : null;
     const squad = await queryOne<SquadRecord>(
-        'INSERT INTO squads (id, organization_id, name) VALUES ($1, $2, $3) RETURNING id, organization_id, name, created_at, archived_at',
-        [`squad_${crypto.randomUUID()}`, input.organizationId, cleanName],
+        `INSERT INTO squads (id, organization_id, tribe_id, name, mission) VALUES ($1, $2, $3, $4, $5) RETURNING ${SQUAD_COLUMNS}`,
+        [`squad_${crypto.randomUUID()}`, input.organizationId, tribeId, cleanName, mission],
         db,
     );
     if (!squad) throw new TenancyError('Não foi possível criar a squad.', 500);
@@ -555,8 +576,8 @@ export async function listSquads(
     const context = await resolveOrganizationContext(userId, organizationId, db);
     if (!context) throw new TenancyError('Organização não encontrada.', 404);
     return queryAll<SquadRecord>(
-        `SELECT id, organization_id, name, created_at, archived_at FROM squads
-     WHERE organization_id = $1 ${options.includeArchived ? '' : 'AND archived_at IS NULL'}
+        `SELECT id, organization_id, tribe_id, name, mission, status, created_at, updated_at FROM squads
+     WHERE organization_id = $1 ${options.includeArchived ? '' : "AND status = 'active'"}
      ORDER BY created_at ASC`,
         [organizationId],
         db,
@@ -571,7 +592,7 @@ export async function renameSquad(
     const cleanName = String(input.name ?? '').trim().slice(0, 120);
     if (!cleanName) throw new TenancyError('Informe o nome da squad.', 400);
     const squad = await queryOne<SquadRecord>(
-        'UPDATE squads SET name = $1 WHERE id = $2 AND organization_id = $3 RETURNING id, organization_id, name, created_at, archived_at',
+        'UPDATE squads SET name = $1, updated_at = now() WHERE id = $2 AND organization_id = $3 RETURNING id, organization_id, tribe_id, name, mission, status, created_at, updated_at',
         [cleanName, input.squadId, input.organizationId],
         db,
     );
@@ -586,7 +607,7 @@ export async function archiveSquad(
 ): Promise<SquadRecord> {
     await requireSquadAdmin(input.actorUserId, input.organizationId, input.squadId, db);
     const squad = await queryOne<SquadRecord>(
-        'UPDATE squads SET archived_at = now() WHERE id = $1 AND organization_id = $2 RETURNING id, organization_id, name, created_at, archived_at',
+        "UPDATE squads SET status = 'archived', updated_at = now() WHERE id = $1 AND organization_id = $2 RETURNING id, organization_id, tribe_id, name, mission, status, created_at, updated_at",
         [input.squadId, input.organizationId],
         db,
     );
@@ -673,6 +694,554 @@ export async function removeSquadMember(
 }
 
 // ---------------------------------------------------------------------------
+// Tribos (Fase 2): agrupamento entre organização e squads
+// ---------------------------------------------------------------------------
+
+export type TribeStatus = 'active' | 'archived';
+
+export interface TribeRecord {
+    id: string;
+    organization_id: string;
+    name: string;
+    status: TribeStatus;
+    created_at: string;
+    updated_at: string;
+}
+
+const TRIBE_COLUMNS = 'id, organization_id, name, status, created_at, updated_at';
+
+export async function getTribe(
+    organizationId: string,
+    tribeId: string,
+    db?: string,
+): Promise<TribeRecord | null> {
+    return (await queryOne<TribeRecord>(
+        `SELECT ${TRIBE_COLUMNS} FROM tribes WHERE id = $1 AND organization_id = $2`,
+        [tribeId, organizationId],
+        db,
+    )) ?? null;
+}
+
+export async function createTribe(
+    input: { organizationId: string; name: string; actorUserId: string },
+    db?: string,
+): Promise<TribeRecord> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    const cleanName = String(input.name ?? '').trim().slice(0, 120);
+    if (!cleanName) throw new TenancyError('Informe o nome da tribo.', 400);
+    const tribe = await queryOne<TribeRecord>(
+        `INSERT INTO tribes (id, organization_id, name) VALUES ($1, $2, $3) RETURNING ${TRIBE_COLUMNS}`,
+        [`tribe_${crypto.randomUUID()}`, input.organizationId, cleanName],
+        db,
+    );
+    if (!tribe) throw new TenancyError('Não foi possível criar a tribo.', 500);
+    return tribe;
+}
+
+export async function listTribes(
+    organizationId: string,
+    userId: string,
+    options: { includeArchived?: boolean } = {},
+    db?: string,
+): Promise<TribeRecord[]> {
+    const context = await resolveOrganizationContext(userId, organizationId, db);
+    if (!context) throw new TenancyError('Organização não encontrada.', 404);
+    return queryAll<TribeRecord>(
+        `SELECT ${TRIBE_COLUMNS} FROM tribes WHERE organization_id = $1 ${options.includeArchived ? '' : "AND status = 'active'"} ORDER BY created_at ASC`,
+        [organizationId],
+        db,
+    );
+}
+
+export async function renameTribe(
+    input: { organizationId: string; tribeId: string; name: string; actorUserId: string },
+    db?: string,
+): Promise<TribeRecord> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    const cleanName = String(input.name ?? '').trim().slice(0, 120);
+    if (!cleanName) throw new TenancyError('Informe o nome da tribo.', 400);
+    const tribe = await queryOne<TribeRecord>(
+        `UPDATE tribes SET name = $1, updated_at = now() WHERE id = $2 AND organization_id = $3 RETURNING ${TRIBE_COLUMNS}`,
+        [cleanName, input.tribeId, input.organizationId],
+        db,
+    );
+    if (!tribe) throw new TenancyError('Tribo não encontrada.', 404);
+    return tribe;
+}
+
+/** Arquivar a tribo preserva suas squads (ficam sem tribo) e o histórico. */
+export async function archiveTribe(
+    input: { organizationId: string; tribeId: string; actorUserId: string },
+    db?: string,
+): Promise<TribeRecord> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    return withTransaction(async (client) => {
+        const updated = await client.query<TribeRecord>(
+            `UPDATE tribes SET status = 'archived', updated_at = now() WHERE id = $1 AND organization_id = $2 RETURNING ${TRIBE_COLUMNS}`,
+            [input.tribeId, input.organizationId],
+        );
+        if (updated.rows.length === 0) {
+            throw new TenancyError('Tribo não encontrada.', 404);
+        }
+        await client.query(
+            'UPDATE squads SET tribe_id = NULL, updated_at = now() WHERE tribe_id = $1 AND organization_id = $2',
+            [input.tribeId, input.organizationId],
+        );
+        return updated.rows[0];
+    }, db);
+}
+
+export interface UpdateSquadInput {
+    organizationId: string;
+    squadId: string;
+    actorUserId: string;
+    name?: string;
+    tribeId?: string | null;
+    mission?: string | null;
+}
+
+/** Atualização parcial da squad (nome, tribo, missão) para o PATCH existente. */
+export async function updateSquad(
+    input: UpdateSquadInput,
+    db?: string,
+): Promise<SquadRecord> {
+    await requireSquadAdmin(input.actorUserId, input.organizationId, input.squadId, db);
+    const sets: string[] = ['updated_at = now()'];
+    const params: unknown[] = [input.squadId, input.organizationId];
+    if (input.name !== undefined) {
+        const cleanName = String(input.name ?? '').trim().slice(0, 120);
+        if (!cleanName) throw new TenancyError('Informe o nome da squad.', 400);
+        params.push(cleanName);
+        sets.push(`name = $${params.length}`);
+    }
+    if (input.tribeId !== undefined) {
+        const tribeId = input.tribeId ? String(input.tribeId) : null;
+        if (tribeId) {
+            const tribe = await getTribe(input.organizationId, tribeId, db);
+            if (!tribe || tribe.status === 'archived') {
+                throw new TenancyError('Tribo não encontrada.', 400);
+            }
+        }
+        params.push(tribeId);
+        sets.push(`tribe_id = $${params.length}`);
+    }
+    if (input.mission !== undefined) {
+        const mission = input.mission ? String(input.mission).trim().slice(0, 500) || null : null;
+        params.push(mission);
+        sets.push(`mission = $${params.length}`);
+    }
+    const squad = await queryOne<SquadRecord>(
+        `UPDATE squads SET ${sets.join(', ')} WHERE id = $1 AND organization_id = $2 RETURNING ${SQUAD_COLUMNS}`,
+        params,
+        db,
+    );
+    if (!squad) throw new TenancyError('Squad não encontrada.', 404);
+    return squad;
+}
+
+// ---------------------------------------------------------------------------
+// Pessoas (Fase 2): cadastro de funcionário por squad, distinto da conta
+// ---------------------------------------------------------------------------
+
+export type PersonStatus = 'active' | 'on_leave' | 'terminated';
+export type Seniority = 'junior' | 'mid' | 'senior' | 'staff';
+
+export interface PersonRecord {
+    id: string;
+    organization_id: string;
+    squad_id: string;
+    user_id: string | null;
+    name: string;
+    email: string;
+    badge_id: string | null;
+    job_title: string | null;
+    seniority: Seniority | null;
+    primary_stack: string | null;
+    hire_date: string | null;
+    status: PersonStatus;
+    created_at: string;
+    updated_at: string;
+}
+
+const PERSON_COLUMNS =
+    'id, organization_id, squad_id, user_id, name, email, badge_id, job_title, seniority, primary_stack, hire_date::text AS hire_date, status, created_at, updated_at';
+
+const SENIORITIES: Seniority[] = ['junior', 'mid', 'senior', 'staff'];
+const PERSON_STATUSES: PersonStatus[] = ['active', 'on_leave', 'terminated'];
+
+function normalizeSeniority(value: unknown): Seniority | null {
+    if (value === null || value === undefined || value === '') return null;
+    const clean = String(value).trim().toLowerCase();
+    if ((SENIORITIES as string[]).includes(clean)) return clean as Seniority;
+    throw new TenancyError('Senioridade inválida.', 400);
+}
+
+function normalizePersonStatus(value: unknown): PersonStatus {
+    if (value === null || value === undefined || value === '') return 'active';
+    const clean = String(value).trim().toLowerCase();
+    if ((PERSON_STATUSES as string[]).includes(clean)) return clean as PersonStatus;
+    throw new TenancyError('Status da pessoa inválido.', 400);
+}
+
+function cleanOptionalText(value: unknown, maxLength: number): string | null {
+    const clean = String(value ?? '').trim().slice(0, maxLength);
+    return clean || null;
+}
+
+function normalizeHireDate(value: unknown): string | null {
+    if (value === null || value === undefined || value === '') return null;
+    const clean = String(value).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+        throw new TenancyError('Data de contratação inválida. Use AAAA-MM-DD.', 400);
+    }
+    return clean;
+}
+
+function translatePersonUniqueViolation(err: unknown): never {
+    if ((err as { code?: string }).code === '23505') {
+        throw new TenancyError(
+            'Já existe uma pessoa com este e-mail, crachá ou conta vinculada nesta organização.',
+            409,
+        );
+    }
+    throw err;
+}
+
+export interface CreatePersonInput {
+    organizationId: string;
+    squadId: string;
+    actorUserId: string;
+    name: string;
+    email: string;
+    userId?: string | null;
+    badgeId?: string | null;
+    jobTitle?: string | null;
+    seniority?: Seniority | null;
+    primaryStack?: string | null;
+    hireDate?: string | null;
+    status?: PersonStatus;
+}
+
+export async function createPerson(
+    input: CreatePersonInput,
+    db?: string,
+): Promise<PersonRecord> {
+    const { squad } = await requireSquadAdmin(
+        input.actorUserId,
+        input.organizationId,
+        input.squadId,
+        db,
+    );
+    if (squad.status === 'archived') throw new TenancyError('Squad não encontrada.', 404);
+    const cleanName = String(input.name ?? '').trim().slice(0, 120);
+    if (!cleanName) throw new TenancyError('Informe o nome da pessoa.', 400);
+    const validation = normalizeEmailAddress(String(input.email ?? ''));
+    if (!validation.valid) throw new TenancyError(validation.error ?? 'E-mail inválido.', 400);
+    const userId = input.userId ? String(input.userId) : null;
+    if (userId && !(await getUserById(userId, db))) {
+        throw new TenancyError('Conta de usuário não encontrada para vínculo.', 404);
+    }
+    let person: PersonRecord | undefined;
+    try {
+        person = await queryOne<PersonRecord>(
+            `INSERT INTO persons (id, organization_id, squad_id, user_id, name, email, badge_id, job_title, seniority, primary_stack, hire_date, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${PERSON_COLUMNS}`,
+            [
+                `person_${crypto.randomUUID()}`,
+                input.organizationId,
+                input.squadId,
+                userId,
+                cleanName,
+                validation.normalizedEmail,
+                cleanOptionalText(input.badgeId, 60),
+                cleanOptionalText(input.jobTitle, 120),
+                normalizeSeniority(input.seniority),
+                cleanOptionalText(input.primaryStack, 120),
+                normalizeHireDate(input.hireDate),
+                normalizePersonStatus(input.status),
+            ],
+            db,
+        );
+    } catch (err) {
+        translatePersonUniqueViolation(err);
+    }
+    if (!person) throw new TenancyError('Não foi possível cadastrar a pessoa.', 500);
+    return person;
+}
+
+export async function listPersons(
+    organizationId: string,
+    squadId: string,
+    actorUserId: string,
+    db?: string,
+): Promise<PersonRecord[]> {
+    const context = await resolveOrganizationContext(actorUserId, organizationId, db);
+    if (!context) throw new TenancyError('Organização não encontrada.', 404);
+    const squad = await getSquad(organizationId, squadId, db);
+    if (!squad) throw new TenancyError('Squad não encontrada.', 404);
+    return queryAll<PersonRecord>(
+        `SELECT ${PERSON_COLUMNS} FROM persons WHERE organization_id = $1 AND squad_id = $2 ORDER BY name ASC`,
+        [organizationId, squadId],
+        db,
+    );
+}
+
+export interface UpdatePersonInput extends Omit<CreatePersonInput, 'name' | 'email'> {
+    personId: string;
+    name?: string;
+    email?: string;
+}
+
+export async function updatePerson(
+    input: UpdatePersonInput,
+    db?: string,
+): Promise<PersonRecord> {
+    const existing = await queryOne<PersonRecord>(
+        `SELECT ${PERSON_COLUMNS} FROM persons WHERE id = $1 AND organization_id = $2`,
+        [input.personId, input.organizationId],
+        db,
+    );
+    if (!existing) throw new TenancyError('Pessoa não encontrada.', 404);
+    await requireSquadAdmin(
+        input.actorUserId,
+        input.organizationId,
+        existing.squad_id,
+        db,
+    );
+
+    const sets: string[] = ['updated_at = now()'];
+    const params: unknown[] = [input.personId, input.organizationId];
+    const push = (column: string, value: unknown) => {
+        params.push(value);
+        sets.push(`${column} = $${params.length}`);
+    };
+    if (input.name !== undefined) {
+        const cleanName = String(input.name ?? '').trim().slice(0, 120);
+        if (!cleanName) throw new TenancyError('Informe o nome da pessoa.', 400);
+        push('name', cleanName);
+    }
+    if (input.email !== undefined) {
+        const validation = normalizeEmailAddress(String(input.email ?? ''));
+        if (!validation.valid) throw new TenancyError(validation.error ?? 'E-mail inválido.', 400);
+        push('email', validation.normalizedEmail);
+    }
+    if (input.userId !== undefined) {
+        const userId = input.userId ? String(input.userId) : null;
+        if (userId && !(await getUserById(userId, db))) {
+            throw new TenancyError('Conta de usuário não encontrada para vínculo.', 404);
+        }
+        push('user_id', userId);
+    }
+    if (input.badgeId !== undefined) push('badge_id', cleanOptionalText(input.badgeId, 60));
+    if (input.jobTitle !== undefined) push('job_title', cleanOptionalText(input.jobTitle, 120));
+    if (input.seniority !== undefined) push('seniority', normalizeSeniority(input.seniority));
+    if (input.primaryStack !== undefined) {
+        push('primary_stack', cleanOptionalText(input.primaryStack, 120));
+    }
+    if (input.hireDate !== undefined) push('hire_date', normalizeHireDate(input.hireDate));
+    if (input.status !== undefined) push('status', normalizePersonStatus(input.status));
+
+    let person: PersonRecord | undefined;
+    try {
+        person = await queryOne<PersonRecord>(
+            `UPDATE persons SET ${sets.join(', ')} WHERE id = $1 AND organization_id = $2 RETURNING ${PERSON_COLUMNS}`,
+            params,
+            db,
+        );
+    } catch (err) {
+        translatePersonUniqueViolation(err);
+    }
+    if (!person) throw new TenancyError('Pessoa não encontrada.', 404);
+    return person;
+}
+
+// ---------------------------------------------------------------------------
+// Administração de membros da organização (Fase 2) e rename da organização
+// ---------------------------------------------------------------------------
+
+export interface OrganizationMemberRecord {
+    id: string;
+    user_id: string;
+    email: string;
+    name: string;
+    avatar: string;
+    role: OrganizationRole;
+    joined_at: string;
+}
+
+export async function listOrganizationMembers(
+    organizationId: string,
+    actorUserId: string,
+    db?: string,
+): Promise<OrganizationMemberRecord[]> {
+    await requireOrganizationAdmin(actorUserId, organizationId, db);
+    return queryAll<OrganizationMemberRecord>(
+        `SELECT m.id, m.user_id, u.email, u.name, u.avatar, m.role, m.joined_at
+         FROM organization_memberships m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.organization_id = $1 AND m.left_at IS NULL
+         ORDER BY u.name ASC`,
+        [organizationId],
+        db,
+    );
+}
+
+async function countOrganizationOwners(
+    organizationId: string,
+    db?: string,
+): Promise<number> {
+    const row = await queryOne<{ c: number }>(
+        `SELECT count(*)::int AS c FROM organization_memberships
+         WHERE organization_id = $1 AND role = 'owner' AND left_at IS NULL`,
+        [organizationId],
+        db,
+    );
+    return row?.c ?? 0;
+}
+
+export async function changeOrganizationMemberRole(
+    input: {
+        organizationId: string;
+        targetUserId: string;
+        role: 'admin' | 'member';
+        actorUserId: string;
+    },
+    db?: string,
+): Promise<OrganizationMemberRecord> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    if (input.role !== 'admin' && input.role !== 'member') {
+        throw new TenancyError('Papel inválido. Use admin ou member.', 400);
+    }
+    const membership = await getMembership(input.targetUserId, input.organizationId, db);
+    if (!membership) throw new TenancyError('Membro não encontrado.', 404);
+    if (membership.role === 'owner') {
+        throw new TenancyError('O papel de owner não pode ser alterado por este endpoint.', 400);
+    }
+    await execute(
+        'UPDATE organization_memberships SET role = $1 WHERE organization_id = $2 AND user_id = $3 AND left_at IS NULL',
+        [input.role, input.organizationId, input.targetUserId],
+        db,
+    );
+    const updated = await queryOne<OrganizationMemberRecord>(
+        `SELECT m.id, m.user_id, u.email, u.name, u.avatar, m.role, m.joined_at
+         FROM organization_memberships m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.organization_id = $1 AND m.user_id = $2 AND m.left_at IS NULL`,
+        [input.organizationId, input.targetUserId],
+        db,
+    );
+    if (!updated) throw new TenancyError('Membro não encontrado.', 404);
+    return updated;
+}
+
+export async function removeOrganizationMember(
+    input: { organizationId: string; targetUserId: string; actorUserId: string },
+    db?: string,
+): Promise<void> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    const membership = await getMembership(input.targetUserId, input.organizationId, db);
+    if (!membership) throw new TenancyError('Membro não encontrado.', 404);
+    if (
+        membership.role === 'owner' &&
+        (await countOrganizationOwners(input.organizationId, db)) <= 1
+    ) {
+        throw new TenancyError('A organização precisa de pelo menos um owner.', 400);
+    }
+    await withTransaction(async (client) => {
+        await client.query(
+            'UPDATE organization_memberships SET left_at = now() WHERE organization_id = $1 AND user_id = $2 AND left_at IS NULL',
+            [input.organizationId, input.targetUserId],
+        );
+        await client.query(
+            'UPDATE squad_members SET left_at = now() WHERE organization_id = $1 AND user_id = $2 AND left_at IS NULL',
+            [input.organizationId, input.targetUserId],
+        );
+    }, db);
+}
+
+export interface SquadMemberAdminRecord extends SquadMemberRecord {
+    name: string;
+    email: string;
+    avatar: string;
+}
+
+export async function listSquadMembers(
+    organizationId: string,
+    squadId: string,
+    actorUserId: string,
+    db?: string,
+): Promise<SquadMemberAdminRecord[]> {
+    const context = await resolveOrganizationContext(actorUserId, organizationId, db);
+    if (!context) throw new TenancyError('Organização não encontrada.', 404);
+    const squad = await getSquad(organizationId, squadId, db);
+    if (!squad) throw new TenancyError('Squad não encontrada.', 404);
+    return queryAll<SquadMemberAdminRecord>(
+        `SELECT sm.id, sm.organization_id, sm.squad_id, sm.user_id, sm.squad_role,
+                u.name, u.email, u.avatar
+         FROM squad_members sm
+         JOIN users u ON u.id = sm.user_id
+         WHERE sm.organization_id = $1 AND sm.squad_id = $2 AND sm.left_at IS NULL
+         ORDER BY u.name ASC`,
+        [organizationId, squadId],
+        db,
+    );
+}
+
+export async function renameOrganization(
+    input: { organizationId: string; name: string; actorUserId: string },
+    db?: string,
+): Promise<OrganizationRecord> {
+    await requireOrganizationAdmin(input.actorUserId, input.organizationId, db);
+    const cleanName = String(input.name ?? '').trim().slice(0, 120);
+    if (!cleanName) throw new TenancyError('Informe o nome da organização.', 400);
+    const organization = await queryOne<OrganizationRecord>(
+        'UPDATE organizations SET name = $1 WHERE id = $2 AND archived_at IS NULL RETURNING id, name, slug, allowed_email_domains',
+        [cleanName, input.organizationId],
+        db,
+    );
+    if (!organization) throw new TenancyError('Organização não encontrada.', 404);
+    return organization;
+}
+
+// ---------------------------------------------------------------------------
+// Entrada por domínio declarado (Fase 2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Concede membership `member` nas organizações ativas que declaram o domínio
+ * do e-mail verificado do usuário. Idempotente e sem atribuir squad; quem já
+ * é membro (qualquer papel) ou já foi removido (left_at) não é alterado.
+ * Retorna os IDs das organizações recém-concedidas.
+ */
+export async function ensureDomainOrganizationMemberships(
+    userId: string,
+    db?: string,
+): Promise<string[]> {
+    const user = await getUserById(userId, db);
+    if (!user) return [];
+    const domain = normalizeEmailAddress(user.email).domain;
+    if (!domain) return [];
+    const organizations = await queryAll<{ id: string }>(
+        'SELECT id FROM organizations WHERE archived_at IS NULL AND $1 = ANY(allowed_email_domains)',
+        [domain],
+        db,
+    );
+    const joined: string[] = [];
+    for (const organization of organizations) {
+        const inserted = await queryOne<{ id: string }>(
+            `INSERT INTO organization_memberships (id, organization_id, user_id, role)
+             VALUES ($1, $2, $3, 'member')
+             ON CONFLICT (organization_id, user_id) DO NOTHING
+             RETURNING id`,
+            [`memb_org_${crypto.randomUUID()}`, organization.id, userId],
+            db,
+        );
+        if (inserted) joined.push(organization.id);
+    }
+    return joined;
+}
+
+// ---------------------------------------------------------------------------
 // Bootstrap de desenvolvimento (mock)
 // ---------------------------------------------------------------------------
 
@@ -711,13 +1280,13 @@ export async function ensureDevBootstrap(
     }
 
     let squad = await queryOne<SquadRecord>(
-        'SELECT id, organization_id, name, created_at, archived_at FROM squads WHERE organization_id = $1 AND archived_at IS NULL ORDER BY created_at ASC LIMIT 1',
+        "SELECT id, organization_id, tribe_id, name, mission, status, created_at, updated_at FROM squads WHERE organization_id = $1 AND status = 'active' ORDER BY created_at ASC LIMIT 1",
         [organization!.id],
         db,
     );
     if (!squad) {
         squad = (await queryOne<SquadRecord>(
-            'INSERT INTO squads (id, organization_id, name) VALUES ($1, $2, $3) RETURNING id, organization_id, name, created_at, archived_at',
+            'INSERT INTO squads (id, organization_id, name) VALUES ($1, $2, $3) RETURNING id, organization_id, tribe_id, name, mission, status, created_at, updated_at',
             [`squad_${crypto.randomUUID()}`, organization!.id, 'Squad geral'],
             db,
         ))!;

@@ -12,6 +12,7 @@ import {
 } from '../auth.ts';
 import {
   ensureDevBootstrap,
+  ensureDomainOrganizationMemberships,
   findOrCreateUserForLogin,
   normalizeEmailAddress,
   TenancyError,
@@ -70,6 +71,9 @@ authRouter.post('/mock-login', async (req, res) => {
       avatar: profile.avatar,
       provider: 'mock',
       subject: validation.normalizedEmail,
+    });
+    await ensureDomainOrganizationMemberships(user.id).catch((err) => {
+      console.error('[auth] falha na entrada por domínio (mock):', err);
     });
     const bootstrap = await ensureDevBootstrap(user.id);
     const token = await issueSessionJwt(profile, user.id);
@@ -161,6 +165,10 @@ authRouter.post('/google/callback', async (req, res) => {
       avatar: profile.avatar,
       provider: 'google',
       subject: googleUser.subject,
+    });
+
+    await ensureDomainOrganizationMemberships(user.id).catch((err) => {
+      console.error('[auth] falha na entrada por domínio (Google):', err);
     });
 
     const token = await issueSessionJwt(profile, user.id);

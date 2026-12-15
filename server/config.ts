@@ -19,6 +19,15 @@ export interface AppConfig {
 
 const rawSecret = process.env.JWT_SECRET?.trim() || fallbackJwtSecret;
 
+// Fase 2 (D5): em produção, DATABASE_URL é obrigatória — sem fallback silencioso
+// para o banco de desenvolvimento. Fora de produção o fallback local é mantido.
+if (process.env.NODE_ENV === 'production' && !process.env.DATABASE_URL?.trim()) {
+  throw new Error(
+    'DATABASE_URL é obrigatória quando NODE_ENV=production. ' +
+    'Configure a variável no arquivo de ambiente compartilhado da aplicação.',
+  );
+}
+
 export const appConfig: AppConfig = {
   port: Number(process.env.PORT || 3000),
   host: process.env.HOST?.trim() || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0'),

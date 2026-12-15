@@ -72,7 +72,7 @@ roomRouter.post('/', async (req: AuthenticatedRequest, res) => {
     let squadId = requestedSquadId ? String(requestedSquadId) : undefined;
     if (squadId) {
       const squad = await getSquad(req.organizationId!, squadId);
-      if (!squad || squad.archived_at) {
+      if (!squad || squad.status === 'archived') {
         res.status(400).json({ error: 'Squad não encontrada.' });
         return;
       }

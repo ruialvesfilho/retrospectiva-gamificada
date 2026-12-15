@@ -311,3 +311,31 @@ Rollback: `systemctl stop retrospectivapp`, restaurar a release anterior
 O caminho SQLite permanece aposentável apenas após um ciclo de uso real no
 Postgres (decisão em change separada, task 7.4): até lá, `backup.sh` mantém
 os dois backups e o arquivo SQLite fica preservado em `data/` sem escrita.
+
+## Fase 2 — operação somente PostgreSQL e convites por e-mail (2026-12-15)
+
+A transição SQLite → PostgreSQL está **encerrada**:
+
+- `deploy/backup.sh` gera somente o dump PostgreSQL (`retrolabs-*.pgdump`,
+  retenção de 30 dias) a partir do `DATABASE_URL` em `shared/.env`; sem a
+  variável, o backup falha explicitamente em vez de ser ignorado.
+- `deploy/restore.sh <dump.pgdump>` restaura via `pg_restore --clean
+  --if-exists` com o serviço parado. Novo ponto de retorno em caso de
+  incidente: dump PG mais recente + release anterior (`deploy/rollback.sh`).
+- O arquivo SQLite legado permanece preservado em `data/` (e dumps antigos em
+  `backups/`), sem nenhuma escrita pela aplicação — servem apenas como
+  referência histórica da migração, restauráveis somente com a release antiga.
+- `server/config.ts` falha no boot quando `NODE_ENV=production` sem
+  `DATABASE_URL` (o fallback `localhost:5433` vale apenas para dev local).
+
+### Convites por e-mail (`MAIL_*`, opcionais)
+
+Sem configuração de e-mail, o convite continua apenas pelo link copiável no
+painel (comportamento atual preservado). Com remetente configurado, o convite
+também é enviado ao e-mail do convidado; falha de envio é registrada em log e
+nunca invalida o convite nem o link.
+
+Variáveis (em `shared/.env`, ver `.env.example`): `MAIL_HOST`, `MAIL_PORT`
+(default 587), `MAIL_USER`, `MAIL_PASS`, `MAIL_FROM`, `MAIL_SECURE`
+(`true` para SMTP implícito/465). `MAIL_TRANSPORT=json` ativa transporte em
+memória inspecionável (testes/dev, sem rede) e não deve ser usado em produção.
