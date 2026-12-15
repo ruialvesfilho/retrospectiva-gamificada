@@ -30,6 +30,8 @@ interface OrgMemberSummary {
     avatar: string;
     role: string;
     joined_at: string;
+    job_title: string | null;
+    seniority: string | null;
 }
 
 interface SquadMemberAdminSummary {
@@ -335,6 +337,20 @@ export function OrgAdminPanel({
             await loadSquadDetails(squad.id);
             setNotice(`Acesso de ${person.name} à squad concedido.`);
         }, 'Não foi possível conceder acesso à squad.');
+
+    // Ao escolher uma conta existente, preenche nome/e-mail (e cargo/senioridade,
+    // se a conta já tiver ficha de Pessoa vinculada) a partir dos dados da conta.
+    // Os campos continuam editáveis; sem seleção, o cadastro segue manual.
+    const handlePersonUserChange = (userId: string) => {
+        setPersonUserId(userId);
+        if (!userId) return;
+        const member = members.find((m) => m.user_id === userId);
+        if (!member) return;
+        setPersonName(member.name);
+        setPersonEmail(member.email);
+        if (member.job_title) setPersonJobTitle(member.job_title);
+        if (member.seniority) setPersonSeniority(member.seniority);
+    };
 
     const createPerson = (squad: SquadSummary) =>
         run(async () => {
@@ -733,11 +749,13 @@ export function OrgAdminPanel({
                                                         <option value="staff">Staff</option>
                                                     </select>
                                                 </div>
-                                                <select value={personUserId} onChange={(e) => setPersonUserId(e.target.value)} className={inputClass} aria-label="Vincular conta existente (opcional)">
+                                                <select value={personUserId} onChange={(e) => handlePersonUserChange(e.target.value)} className={inputClass} aria-label="Vincular conta existente (opcional)">
                                                     <option value="">Sem vínculo de conta (cadastro sem login)</option>
-                                                    {members.map((m) => (
-                                                        <option key={m.user_id} value={m.user_id}>{m.name} ({m.email}) — já tem conta</option>
-                                                    ))}
+                                                    {members
+                                                        .filter((m) => !personList.some((p) => p.user_id === m.user_id))
+                                                        .map((m) => (
+                                                            <option key={m.user_id} value={m.user_id}>{m.name} ({m.email}) — já tem conta</option>
+                                                        ))}
                                                 </select>
                                                 <button type="button" disabled={busy || !personName.trim() || !personEmail.trim()} onClick={() => void createPerson(squad)} className={buttonClass}>
                                                     <Plus size={14} /> Cadastrar pessoa

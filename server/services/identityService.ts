@@ -1067,6 +1067,9 @@ export interface OrganizationMemberRecord {
     avatar: string;
     role: OrganizationRole;
     joined_at: string;
+    // Cargo/senioridade da ficha de Pessoa vinculada à conta, quando houver.
+    job_title: string | null;
+    seniority: Seniority | null;
 }
 
 export async function listOrganizationMembers(
@@ -1076,9 +1079,11 @@ export async function listOrganizationMembers(
 ): Promise<OrganizationMemberRecord[]> {
     await requireOrganizationAdmin(actorUserId, organizationId, db);
     return queryAll<OrganizationMemberRecord>(
-        `SELECT m.id, m.user_id, u.email, u.name, u.avatar, m.role, m.joined_at
+        `SELECT m.id, m.user_id, u.email, u.name, u.avatar, m.role, m.joined_at,
+                p.job_title, p.seniority
          FROM organization_memberships m
          JOIN users u ON u.id = m.user_id
+         LEFT JOIN persons p ON p.user_id = m.user_id AND p.organization_id = m.organization_id
          WHERE m.organization_id = $1 AND m.left_at IS NULL
          ORDER BY u.name ASC`,
         [organizationId],
