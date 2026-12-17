@@ -672,6 +672,64 @@ test('fase2: rename de organização preserva slug; lista de membros da squad', 
     );
 });
 
+test('fase2: lista de membros expoe a squad da ficha vinculada (ficha noutra squad)', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono2@empresa.com', db);
+    const member = await createUser('lider@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Org Ficha Cruzada', creatorUserId: owner.id },
+        db,
+    );
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, member.id, 'member'],
+        db,
+    );
+    const squadA = await createSquad({ organizationId: org.id, name: 'Squad Principal', actorUserId: owner.id }, db);
+    const squadB = await createSquad({ organizationId: org.id, name: 'Squad Secundaria', actorUserId: owner.id }, db);
+    // Ficha unica da pessoa fica na squad A; o acesso de lider e na squad B.
+    await createPerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        name: 'Lider Cruzado',
+        email: 'lider@empresa.com',
+        userId: member.id,
+        jobTitle: 'Tech Lead',
+    }, db);
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squadB.id,
+        actorUserId: owner.id,
+        targetUserId: member.id,
+        squadRole: 'lead',
+    }, db);
+    const membersB = await listSquadMembers(org.id, squadB.id, owner.id, db);
+    assert.equal(membersB.length, 1);
+    assert.equal(membersB[0].person_squad_id, squadA.id);
+    assert.equal(membersB[0].person_squad_name, 'Squad Principal');
+    assert.equal(membersB[0].job_title, 'Tech Lead');
+
+    // Membro sem ficha vinculada: campos nulos (a UI trata como "sem cadastro").
+    const semFicha = await createUser('semficha@empresa.com', db);
+    await execute(
+        'INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1,$2,$3,$4)',
+        [`memb_${crypto.randomUUID()}`, org.id, semFicha.id, 'member'],
+        db,
+    );
+    await addSquadMember({
+        organizationId: org.id,
+        squadId: squadB.id,
+        actorUserId: owner.id,
+        targetUserId: semFicha.id,
+        squadRole: 'member',
+    }, db);
+    const membersB2 = await listSquadMembers(org.id, squadB.id, owner.id, db);
+    const rowSemFicha = membersB2.find((m) => m.user_id === semFicha.id);
+    assert.equal(rowSemFicha?.person_squad_id ?? null, null);
+    assert.equal(rowSemFicha?.person_squad_name ?? null, null);
+});
+
 test('fase2: e-mail de convite — sem configuração, com transporte em memória e com falha', async () => {
     const mail = await import('./mailService.ts');
     const keys = ['MAIL_TRANSPORT', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM'];

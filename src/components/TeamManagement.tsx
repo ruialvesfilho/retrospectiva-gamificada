@@ -21,6 +21,7 @@ interface IntegranteRow {
     key: string;
     person?: PersonSummary;
     access?: SquadMemberAdminSummary;
+    personSquadName?: string | null;
     name: string;
     email: string;
 }
@@ -136,6 +137,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                 result.push({
                     key: `access-${access.id}`,
                     access,
+                    personSquadName: access.person_squad_name ?? null,
                     name: access.name,
                     email: access.email,
                 });
@@ -219,7 +221,10 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
     const situationText = (row: IntegranteRow): string => {
         if (row.access) {
             const base = row.access.squad_role === 'lead' ? 'Com acesso · Líder' : 'Com acesso · Membro';
-            return row.person ? base : `${base} · sem cadastro de pessoa`;
+            if (row.person) return base;
+            return row.personSquadName
+                ? `${base} · ficha noutra squad (${row.personSquadName})`
+                : `${base} · sem cadastro de pessoa`;
         }
         return row.person?.user_id ? 'Tem conta, sem acesso à squad' : 'Sem login';
     };
@@ -418,7 +423,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                                             <Pencil size={12} /> Editar
                                         </button>
                                     )}
-                                    {!person && row.access && (
+                                    {!person && row.access && !row.personSquadName && (
                                         <button type="button" disabled={busy} onClick={() => setModal({ mode: 'create', presetUserId: row.access?.user_id ?? null })} className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-white/10 text-[11px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1 disabled:opacity-60">
                                             <Plus size={12} /> Cadastrar ficha
                                         </button>

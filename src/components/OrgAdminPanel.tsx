@@ -44,6 +44,8 @@ export interface SquadMemberAdminSummary {
     squad_role: string;
     job_title: string | null;
     seniority: string | null;
+    person_squad_id?: string | null;
+    person_squad_name?: string | null;
 }
 
 export interface PersonSummary {
@@ -463,6 +465,7 @@ export function OrgAdminPanel({
         access: SquadMemberAdminSummary | null;
         memberOnly: SquadMemberAdminSummary | null;
         linked: boolean;
+        hasPersonElsewhere: boolean;
         unlinkedAccess: boolean;
         noAccess: boolean;
     }
@@ -499,27 +502,46 @@ export function OrgAdminPanel({
                 null;
             if (access) matchedMemberIds.add(access.id);
             const linked = Boolean(person.user_id);
+            const hasPersonElsewhere = Boolean(
+                (access?.person_squad_id && access.person_squad_id !== squad.id) ||
+                (access &&
+                    Object.entries(persons).some(
+                        ([otherSquadId, list]) =>
+                            otherSquadId !== squad.id && list.some((p) => p.user_id === access.user_id),
+                    )),
+            );
             return {
                 key: `p:${person.id}`,
                 person,
                 access,
                 memberOnly: null,
                 linked,
-                unlinkedAccess: Boolean(access && !linked),
+                hasPersonElsewhere,
+                unlinkedAccess: Boolean(access && !linked && !hasPersonElsewhere),
                 noAccess: Boolean(linked && !access),
             };
         });
         const memberOnlyRows: UnifiedRow[] = memberList
             .filter((m) => !matchedMemberIds.has(m.id))
-            .map((member) => ({
-                key: `m:${member.id}`,
-                person: null,
-                access: member,
-                memberOnly: member,
-                linked: false,
-                unlinkedAccess: true,
-                noAccess: false,
-            }));
+            .map((member) => {
+                const hasPersonElsewhere = Boolean(
+                    (member.person_squad_id && member.person_squad_id !== squad.id) ||
+                    Object.entries(persons).some(
+                        ([otherSquadId, list]) =>
+                            otherSquadId !== squad.id && list.some((p) => p.user_id === member.user_id),
+                    ),
+                );
+                return {
+                    key: `m:${member.id}`,
+                    person: null,
+                    access: member,
+                    memberOnly: member,
+                    linked: false,
+                    hasPersonElsewhere,
+                    unlinkedAccess: !hasPersonElsewhere,
+                    noAccess: false,
+                };
+            });
         return [...personRows, ...memberOnlyRows];
     };
 
@@ -560,6 +582,7 @@ export function OrgAdminPanel({
     const chipMember = `${chipBase} border-zinc-300 dark:border-white/15 bg-zinc-100 dark:bg-white/5 text-zinc-600 dark:text-zinc-300`;
     const chipOk = `${chipBase} border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300`;
     const chipWarn = `${chipBase} border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200`;
+    const chipOtherSquad = `${chipBase} border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300`;
     const chipMuted = `${chipBase} border-dashed border-zinc-300 dark:border-white/20 text-zinc-500 dark:text-zinc-400`;
     const menuClass =
         'absolute right-0 top-full z-30 mt-1 min-w-[190px] rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-xl p-1';
@@ -1179,6 +1202,10 @@ export function OrgAdminPanel({
                                                                     <td className="px-2 py-2">
                                                                         {row.linked ? (
                                                                             <span className={chipOk}>Login vinculado</span>
+                                                                        ) : row.hasPersonElsewhere ? (
+                                                                            <span className={chipOtherSquad}>
+                                                                                Ficha noutra squad{row.access?.person_squad_name ? ` (${row.access.person_squad_name})` : ''}
+                                                                            </span>
                                                                         ) : row.access ? (
                                                                             <span className={chipWarn}>⚠ Ficha não vinculada</span>
                                                                         ) : (

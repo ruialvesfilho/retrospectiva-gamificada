@@ -1292,6 +1292,10 @@ export interface SquadMemberAdminRecord extends SquadMemberRecord {
     // da organização (a ficha tem uma squad principal; o acesso, não).
     job_title: string | null;
     seniority: Seniority | null;
+    // Squad da ficha vinculada (pode ser outra squad — a ficha é única na
+    // organização; o acesso à squad listada é independente dela).
+    person_squad_id: string | null;
+    person_squad_name: string | null;
 }
 
 export async function listSquadMembers(
@@ -1306,10 +1310,12 @@ export async function listSquadMembers(
     if (!squad) throw new TenancyError('Squad não encontrada.', 404);
     return queryAll<SquadMemberAdminRecord>(
         `SELECT sm.id, sm.organization_id, sm.squad_id, sm.user_id, sm.squad_role,
-                u.name, u.email, u.avatar, p.job_title, p.seniority
+                u.name, u.email, u.avatar, p.job_title, p.seniority,
+                p.squad_id AS person_squad_id, psq.name AS person_squad_name
          FROM squad_members sm
          JOIN users u ON u.id = sm.user_id
          LEFT JOIN persons p ON p.user_id = sm.user_id AND p.organization_id = sm.organization_id
+         LEFT JOIN squads psq ON psq.id = p.squad_id
          WHERE sm.organization_id = $1 AND sm.squad_id = $2 AND sm.left_at IS NULL
          ORDER BY u.name ASC`,
         [organizationId, squadId],
