@@ -27,4 +27,4 @@
 - [x] `npm run build` OK
 - [x] Regressão manual no dev (mock): abrir Organização como owner; navegar árvore/abas; buscar e filtrar pessoas; criar tribo/squad (pelo ＋ da tribo e pelo botão global); editar e arquivar squad com confirmação; dar/remover acesso; alterar status; cadastrar pessoa com e sem vínculo; promover membro; criar convite e copiar link; criar organização pelo seletor
 - [x] Responsivo: conferir empilhamento árvore-acima-do-detalhe em largura estreita
-- [ ] Deploy somente mediante autorização separada do usuário
+- [x] Deploy somente mediante autorização separada do usuário
