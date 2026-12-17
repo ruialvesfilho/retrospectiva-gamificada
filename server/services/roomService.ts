@@ -41,6 +41,8 @@ import { queryAll, queryOne, execute } from '../db/pool.ts';
 export interface RoomScope {
   organizationId: string;
   squadId?: string;
+  /** Alternativa a squadId: restringe às squads vinculadas do usuário. */
+  squadIds?: string[];
 }
 
 interface RawRoomRow {
@@ -111,10 +113,17 @@ export async function listRooms(db?: string, scope?: RoomScope): Promise<RoomSum
   if (scope?.squadId) {
     filterParams.push(scope.squadId);
     filters.push(`s.squad_id = $${filterParams.length}`);
+  } else if (scope?.squadIds) {
+    if (scope.squadIds.length === 0) {
+      filters.push('FALSE');
+    } else {
+      filterParams.push(scope.squadIds);
+      filters.push(`s.squad_id = ANY($${filterParams.length})`);
+    }
   }
   const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
   const rows = (await queryAll<RawRoomRow & { active_participants: number; total_participants: number; action_count: number; completed_action_count: number; facilitator_name: string | null }>(
-      `
+    `
     SELECT s.*,
       COALESCE(fu.name, fp.name, s.facilitator_email) as facilitator_name,
       (SELECT COUNT(*) FROM participantes p WHERE p.sala_id = s.id AND p.connected = 1) as active_participants,
@@ -483,7 +492,7 @@ export async function ensureRoomTimerStartedOnFirstEntry(
   const now = Date.now();
   // Conditional update keeps concurrent first loads idempotent.
   const changes = await execute(
-      `UPDATE salas
+    `UPDATE salas
        SET timer_started_at = $1, timer_remaining_sec = execution_minutes * 60,
            timer_running = 1, timer_updated_at = $2
        WHERE id = $3 AND timer_started_at IS NULL`, [now, now, roomId], db);
@@ -657,7 +666,7 @@ export async function updateAlertConfig(
  */
 export async function evaluateTimerAlerts(db?: string): Promise<TimerAlertRecord[]> {
   const rows = (await queryAll<RawRoomRow>(
-      `SELECT * FROM salas
+    `SELECT * FROM salas
        WHERE closed_at IS NULL AND (timer_running = 1 OR topic_timer_running = 1)`, [], db));
 
   const alerts: TimerAlertRecord[] = [];
@@ -718,7 +727,7 @@ export async function evaluateTimerAlerts(db?: string): Promise<TimerAlertRecord
  */
 export async function evaluateStageBudgetAlerts(db?: string): Promise<StageBudgetAlertRecord[]> {
   const rows = (await queryAll<RawRoomRow>(
-      `SELECT * FROM salas
+    `SELECT * FROM salas
        WHERE closed_at IS NULL AND stage_budget_alerts_enabled = 1`, [], db));
 
   const now = Date.now();
@@ -827,7 +836,7 @@ export async function getRoomSnapshot(
   }));
 
   const cardRows = (await queryAll<{ id: string; sala_id: string; column_id: string; cluster_id: string | null; content: string; author_user_id: string | null; author_email: string; author_name: string; author_avatar: string; position: number; vote_count: number; user_voted: number; created_at: string; }>(
-      `
+    `
     SELECT c.*,
       (SELECT COUNT(*) FROM votos v
         WHERE v.target_type = 'card' AND v.target_id = c.id) as vote_count,
@@ -940,7 +949,7 @@ async function buildVoteTargets(
 ): Promise<VoteTargetRecord[]> {
   const counts = new Map<string, { total: number; mine: number }>();
   const rows = (await queryAll<{ target_type: VoteTargetType; target_id: string; total: number; mine: number; }>(
-      `SELECT target_type, target_id,
+    `SELECT target_type, target_id,
               COUNT(*) as total,
               SUM(CASE WHEN participante_email = $1 THEN 1 ELSE 0 END) as mine
        FROM votos WHERE sala_id = $2

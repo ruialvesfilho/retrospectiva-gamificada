@@ -4,9 +4,12 @@ import { appConfig } from '../config.ts';
 import { closeAllPools, execute, getPool, queryOne } from '../db/pool.ts';
 import { runMigrations } from '../db/migrate.ts';
 import {
+  addSquadMember,
+  canAccessSquad,
   createOrganizationWithOwner,
   createSquad,
   findOrCreateUserForLogin,
+  listAccessibleSquadIds,
 } from './identityService.ts';
 import { issueWebSocketTicket } from '../wsManager.ts';
 import {
@@ -717,4 +720,122 @@ test('ws ticket issuance denies rooms from another organization', async () => {
   );
   const ticket = await issueWebSocketTicket(room.id, alice, testTenancy.organizationId, testTenancy.aliceUserId, db);
   assert.ok(ticket, 'ticket da organização correta é emitido');
+});
+
+// --- Acesso a retrospectivas escopado por vínculo com a squad -------------
+
+async function makeSquadAccessFixture(db: string) {
+  const makeOrgMember = async (email: string, name: string, subject: string) => {
+    const user = await findOrCreateUserForLogin(
+      { email, name, avatar: 'bug', provider: 'google', subject },
+      db,
+    );
+    await execute(
+      "INSERT INTO organization_memberships (id, organization_id, user_id, role) VALUES ($1, $2, $3, 'member')",
+      [`memb-test-${user.id}`, testTenancy.organizationId, user.id],
+      db,
+    );
+    return user;
+  };
+  // Carol: membro da organização, sem vínculo com nenhuma squad.
+  const carolUser = await makeOrgMember('carol@suaempresa.com.br', 'Carol', 'carol-sub');
+  // Dave: membro da organização e membro (não-líder) da squad principal.
+  const daveUser = await makeOrgMember('dave@suaempresa.com.br', 'Dave', 'dave-sub');
+  await addSquadMember(
+    {
+      organizationId: testTenancy.organizationId,
+      squadId: testTenancy.squadId,
+      actorUserId: testTenancy.aliceUserId,
+      targetUserId: daveUser.id,
+      squadRole: 'member',
+    },
+    db,
+  );
+  const otherSquad = await createSquad(
+    { organizationId: testTenancy.organizationId, name: 'Squad Vizinha', actorUserId: testTenancy.aliceUserId },
+    db,
+  );
+  const profile = (email: string, name: string): UserProfile => ({
+    email,
+    name,
+    avatar: 'bug',
+    domain: 'suaempresa.com.br',
+  });
+  return {
+    carolUser,
+    carolProfile: profile('carol@suaempresa.com.br', 'Carol'),
+    daveUser,
+    daveProfile: profile('dave@suaempresa.com.br', 'Dave'),
+    otherSquad,
+  };
+}
+
+test('squad access helpers: owner acessa todas, membro só a própria squad', async () => {
+  const db = await makeTempDb();
+  const { carolUser, daveUser, otherSquad } = await makeSquadAccessFixture(db);
+
+  // Alice é owner da organização: acesso irrestrito (null = todas).
+  assert.equal(await listAccessibleSquadIds(testTenancy.aliceUserId, testTenancy.organizationId, db), null);
+  assert.equal(await canAccessSquad(testTenancy.aliceUserId, testTenancy.organizationId, otherSquad.id, db), true);
+
+  // Carol é membro da organização, mas de nenhuma squad: nada acessível.
+  assert.deepEqual(await listAccessibleSquadIds(carolUser.id, testTenancy.organizationId, db), []);
+  assert.equal(await canAccessSquad(carolUser.id, testTenancy.organizationId, testTenancy.squadId, db), false);
+
+  // Dave é member da squad principal: acessa só ela.
+  assert.deepEqual(await listAccessibleSquadIds(daveUser.id, testTenancy.organizationId, db), [testTenancy.squadId]);
+  assert.equal(await canAccessSquad(daveUser.id, testTenancy.organizationId, testTenancy.squadId, db), true);
+  assert.equal(await canAccessSquad(daveUser.id, testTenancy.organizationId, otherSquad.id, db), false);
+
+  // listRooms escopado pelas squads vinculadas não vaza salas alheias.
+  const room = await createRoom(
+    {
+      name: 'Sprint acesso',
+      theme: 'deploy',
+      facilitator: alice,
+      organizationId: testTenancy.organizationId,
+      squadId: testTenancy.squadId,
+      facilitatorUserId: testTenancy.aliceUserId,
+    },
+    db,
+  );
+  assert.equal((await listRooms(db, { organizationId: testTenancy.organizationId, squadIds: [] })).length, 0);
+  assert.deepEqual(
+    (await listRooms(db, { organizationId: testTenancy.organizationId, squadIds: [testTenancy.squadId] })).map((r) => r.id),
+    [room.id],
+  );
+  assert.equal(
+    (await listRooms(db, { organizationId: testTenancy.organizationId, squadIds: [otherSquad.id] })).length,
+    0,
+  );
+});
+
+test('ws ticket é negado para membro sem vínculo com a squad da sala', async () => {
+  const db = await makeTempDb();
+  const { carolUser, carolProfile, daveUser, daveProfile } = await makeSquadAccessFixture(db);
+  const room = await createRoom(
+    {
+      name: 'Sprint ticket squad',
+      theme: 'deploy',
+      facilitator: alice,
+      organizationId: testTenancy.organizationId,
+      squadId: testTenancy.squadId,
+      facilitatorUserId: testTenancy.aliceUserId,
+    },
+    db,
+  );
+
+  assert.equal(
+    await issueWebSocketTicket(room.id, carolProfile, testTenancy.organizationId, carolUser.id, db),
+    null,
+    'membro da organização sem squad não recebe ticket',
+  );
+  assert.ok(
+    await issueWebSocketTicket(room.id, daveProfile, testTenancy.organizationId, daveUser.id, db),
+    'membro da squad recebe ticket',
+  );
+  assert.ok(
+    await issueWebSocketTicket(room.id, alice, testTenancy.organizationId, testTenancy.aliceUserId, db),
+    'owner recebe ticket em qualquer squad',
+  );
 });

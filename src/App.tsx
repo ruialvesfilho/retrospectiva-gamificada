@@ -451,6 +451,12 @@ export default function App() {
   const organizationRole = organizations.find((o) => o.id === organizationId)?.role;
   const isOrgAdmin = organizationRole === 'owner' || organizationRole === 'admin';
   const canManageTeams = isOrgAdmin || squads.some((squad) => squad.my_role === 'lead');
+  // Retrospectivas são escopadas ao vínculo: owner/admin veem todas as
+  // squads; os demais, apenas as squads em que são lead/member.
+  const retroSquads = isOrgAdmin ? squads : squads.filter((squad) => squad.my_role);
+  const retroSquadId = retroSquads.some((squad) => squad.id === squadId)
+    ? squadId
+    : (retroSquads[0]?.id ?? null);
   const effectiveView =
     mainView === 'organization' && isOrgAdmin
       ? 'organization'
@@ -463,10 +469,10 @@ export default function App() {
     icon: ReactNode;
     visible: boolean;
   }> = [
-    { id: 'retrospectives', label: 'Retrospectivas', icon: <LayoutGrid size={14} />, visible: true },
-    { id: 'organization', label: 'Organização', icon: <Building2 size={14} />, visible: isOrgAdmin },
-    { id: 'teams', label: 'Gestão de times', icon: <Users size={14} />, visible: canManageTeams },
-  ];
+      { id: 'retrospectives', label: 'Retrospectivas', icon: <LayoutGrid size={14} />, visible: true },
+      { id: 'organization', label: 'Organização', icon: <Building2 size={14} />, visible: isOrgAdmin },
+      { id: 'teams', label: 'Gestão de times', icon: <Users size={14} />, visible: canManageTeams },
+    ];
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-900 dark:text-zinc-100">
@@ -516,11 +522,10 @@ export default function App() {
                     type="button"
                     aria-current={effectiveView === item.id ? 'page' : undefined}
                     onClick={() => setMainView(item.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                      effectiveView === item.id
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${effectiveView === item.id
                         ? 'bg-violet-600 text-white'
                         : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                    }`}
+                      }`}
                   >
                     {item.icon}
                     {item.label}
@@ -550,23 +555,23 @@ export default function App() {
               />
             </main>
           ) : (
-        <RoomBrowser
-          token={token}
-          user={user}
-          userId={userId}
-          organizations={organizations}
-          organizationId={organizationId}
-          onSelectOrganization={handleSelectOrganization}
-          squads={squads}
-          squadId={squadId}
-          onSelectSquad={handleSelectSquad}
-          onContextChanged={() => setContextVersion((v) => v + 1)}
-          darkMode={darkMode}
-          onToggleTheme={() => setDarkMode((d) => !d)}
-          onLogout={handleLogout}
-          onEnterRoom={enterRoom}
-          onShareRoomLink={handleShareRoomLink}
-        />
+            <RoomBrowser
+              token={token}
+              user={user}
+              userId={userId}
+              organizations={organizations}
+              organizationId={organizationId}
+              onSelectOrganization={handleSelectOrganization}
+              squads={retroSquads}
+              squadId={retroSquadId}
+              onSelectSquad={handleSelectSquad}
+              onContextChanged={() => setContextVersion((v) => v + 1)}
+              darkMode={darkMode}
+              onToggleTheme={() => setDarkMode((d) => !d)}
+              onLogout={handleLogout}
+              onEnterRoom={enterRoom}
+              onShareRoomLink={handleShareRoomLink}
+            />
           )}
         </div>
       ) : loading && !snapshot ? (

@@ -342,163 +342,171 @@ export function RoomBrowser({
               </p>
             </div>
 
-            <form onSubmit={handleCreate} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="room-name"
-                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
-                >
-                  Nome da retrospectiva
-                </label>
-                <input
-                  id="room-name"
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex.: Sprint 42 — Checkout"
-                  className={`w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
-                />
+            {squads.length === 0 ? (
+              <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                Você ainda não está vinculado a nenhuma squad desta organização, por isso não
+                consegue criar retrospectivas. Peça para um líder da sua squad ou para um
+                administrador vincular você a uma squad.
               </div>
+            ) : (
+              <form onSubmit={handleCreate} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="room-name"
+                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+                  >
+                    Nome da retrospectiva
+                  </label>
+                  <input
+                    id="room-name"
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex.: Sprint 42 — Checkout"
+                    className={`w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
+                  />
+                </div>
 
-              <div>
-                <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
-                  Estilo visual
-                </span>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {(Object.keys(RETRO_THEMES) as ThemeId[]).map((id) => {
-                    const cfg = RETRO_THEMES[id];
-                    const active = theme === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setTheme(id)}
-                        aria-pressed={active}
-                        className={`group rounded-lg border overflow-hidden text-left transition-all ${active
-                          ? `${cfg.accentBorder} ${cfg.accentSoftBg} ring-1 ring-inset ring-current/15`
-                          : 'border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20'
-                          }`}
-                      >
-                        <ThemeArtwork
-                          themeId={id}
-                          className="aspect-video w-full"
-                          imgClassName="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          overlayClassName="bg-gradient-to-t from-zinc-950/90 via-zinc-950/35 to-transparent"
+                <div>
+                  <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-2">
+                    Estilo visual
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(Object.keys(RETRO_THEMES) as ThemeId[]).map((id) => {
+                      const cfg = RETRO_THEMES[id];
+                      const active = theme === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setTheme(id)}
+                          aria-pressed={active}
+                          className={`group rounded-lg border overflow-hidden text-left transition-all ${active
+                            ? `${cfg.accentBorder} ${cfg.accentSoftBg} ring-1 ring-inset ring-current/15`
+                            : 'border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20'
+                            }`}
                         >
-                          <div className="absolute bottom-1.5 left-2 right-2 flex items-center justify-between gap-1 text-white">
-                            <span className="text-xs font-semibold truncate">
-                              {cfg.emoji} {cfg.name}
-                            </span>
+                          <ThemeArtwork
+                            themeId={id}
+                            className="aspect-video w-full"
+                            imgClassName="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            overlayClassName="bg-gradient-to-t from-zinc-950/90 via-zinc-950/35 to-transparent"
+                          >
+                            <div className="absolute bottom-1.5 left-2 right-2 flex items-center justify-between gap-1 text-white">
+                              <span className="text-xs font-semibold truncate">
+                                {cfg.emoji} {cfg.name}
+                              </span>
+                            </div>
+                          </ThemeArtwork>
+                          <div className="p-2.5">
+                            <div className={`text-[11px] font-medium text-zinc-700 dark:text-zinc-300 truncate ${cfg.headingClass ?? ''}`}>
+                              {cfg.hookTitle ?? `Boss: ${cfg.bossName}`}
+                            </div>
+                            <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                              {cfg.hookDescription ?? `${cfg.columns.length} colunas`}
+                            </div>
                           </div>
-                        </ThemeArtwork>
-                        <div className="p-2.5">
-                          <div className={`text-[11px] font-medium text-zinc-700 dark:text-zinc-300 truncate ${cfg.headingClass ?? ''}`}>
-                            {cfg.hookTitle ?? `Boss: ${cfg.bossName}`}
-                          </div>
-                          <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                            {cfg.hookDescription ?? `${cfg.columns.length} colunas`}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={`font-semibold ${selectedTheme.accentText} ${selectedTheme.headingClass ?? ''}`}>
-                      {selectedTheme.emoji} {selectedTheme.name}
-                    </span>
-                    <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {selectedTheme.columns.length} colunas
-                    </span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400 font-mono leading-relaxed">
-                    {selectedTheme.columns.map((c) => `${c.emoji} ${c.title}`).join(' · ')}
+
+                  <div className="mt-3 pt-3 border-t border-zinc-200 dark:border-white/[0.08] space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={`font-semibold ${selectedTheme.accentText} ${selectedTheme.headingClass ?? ''}`}>
+                        {selectedTheme.emoji} {selectedTheme.name}
+                      </span>
+                      <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {selectedTheme.columns.length} colunas
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 font-mono leading-relaxed">
+                      {selectedTheme.columns.map((c) => `${c.emoji} ${c.title}`).join(' · ')}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {squads.length > 1 && (
-                <div>
-                  <label
-                    htmlFor="room-squad"
-                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
-                  >
-                    Squad
-                  </label>
-                  <select
-                    id="room-squad"
-                    value={squadId ?? ''}
-                    onChange={(e) => onSelectSquad(e.target.value)}
-                    className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
-                  >
-                    {squads.map((squad) => (
-                      <option key={squad.id} value={squad.id}>{squad.name}</option>
-                    ))}
-                  </select>
+                {squads.length > 1 && (
+                  <div>
+                    <label
+                      htmlFor="room-squad"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+                    >
+                      Squad
+                    </label>
+                    <select
+                      id="room-squad"
+                      value={squadId ?? ''}
+                      onChange={(e) => onSelectSquad(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
+                    >
+                      {squads.map((squad) => (
+                        <option key={squad.id} value={squad.id}>{squad.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="prev-sprint"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+                    >
+                      Vincular retrospectiva anterior
+                    </label>
+                    <select
+                      id="prev-sprint"
+                      value={previousRoomId}
+                      onChange={(e) => setPreviousRoomId(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
+                    >
+                      <option value="">Não vincular</option>
+                      {rooms.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} ({r.completedActionCount}/{r.actionCount} ações)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="votes-limit"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
+                    >
+                      Votos por pessoa
+                    </label>
+                    <select
+                      id="votes-limit"
+                      value={maxVotesPerUser}
+                      onChange={(e) => setMaxVotesPerUser(Number(e.target.value))}
+                      className={`w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
+                    >
+                      <option value={3}>3 votos (padrão)</option>
+                      <option value={5}>5 votos</option>
+                      <option value={7}>7 votos</option>
+                    </select>
+                  </div>
                 </div>
-              )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="prev-sprint"
-                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
-                  >
-                    Vincular retrospectiva anterior
-                  </label>
-                  <select
-                    id="prev-sprint"
-                    value={previousRoomId}
-                    onChange={(e) => setPreviousRoomId(e.target.value)}
-                    className={`w-full px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
-                  >
-                    <option value="">Não vincular</option>
-                    {rooms.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} ({r.completedActionCount}/{r.actionCount} ações)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {error && (
+                  <div className="p-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300">
+                    {error}
+                  </div>
+                )}
 
-                <div>
-                  <label
-                    htmlFor="votes-limit"
-                    className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5"
-                  >
-                    Votos por pessoa
-                  </label>
-                  <select
-                    id="votes-limit"
-                    value={maxVotesPerUser}
-                    onChange={(e) => setMaxVotesPerUser(Number(e.target.value))}
-                    className={`w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 ${selectedTheme.accentRing}`}
-                  >
-                    <option value={3}>3 votos (padrão)</option>
-                    <option value={5}>5 votos</option>
-                    <option value={7}>7 votos</option>
-                  </select>
-                </div>
-              </div>
-
-              {error && (
-                <div className="p-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-600 dark:text-rose-300">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={creating}
-                className={`w-full py-2.5 px-4 rounded-lg disabled:opacity-60 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${selectedTheme.accentBg}`}
-              >
-                <Plus size={16} />
-                <span>{creating ? 'Criando retrospectiva...' : 'Criar retrospectiva'}</span>
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className={`w-full py-2.5 px-4 rounded-lg disabled:opacity-60 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${selectedTheme.accentBg}`}
+                >
+                  <Plus size={16} />
+                  <span>{creating ? 'Criando retrospectiva...' : 'Criar retrospectiva'}</span>
+                </button>
+              </form>
+            )}
           </section>
         )}
 

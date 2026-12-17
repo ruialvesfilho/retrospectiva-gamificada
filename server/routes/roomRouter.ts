@@ -3,7 +3,7 @@ import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireOrganizationContext } from '../tenancyContext.ts';
 import { toggleActionCompleted } from '../services/boardService.ts';
 import { buildRoomReport } from '../services/reportService.ts';
-import { getSquad, listSquads } from '../services/identityService.ts';
+import { canAccessSquad, getSquad, listAccessibleSquadIds, listSquads } from '../services/identityService.ts';
 import {
   closeRoom,
   createRoom,
@@ -34,6 +34,12 @@ async function assertRoomInScope(
     res.status(404).json({ error: 'Sala não encontrada.' });
     return false;
   }
+  // Membro sem vínculo com a squad da sala também a vê como inexistente
+  // (owner/admin da organização acessam qualquer squad).
+  if (room.squad_id && req.userId && !(await canAccessSquad(req.userId, req.organizationId!, room.squad_id))) {
+    res.status(404).json({ error: 'Sala não encontrada.' });
+    return false;
+  }
   return true;
 }
 
@@ -44,9 +50,17 @@ roomRouter.get('/', async (req: AuthenticatedRequest, res) => {
       (Array.isArray(squadHeader) ? squadHeader[0] : squadHeader) ||
       (typeof req.query.squadId === 'string' ? req.query.squadId : undefined) ||
       undefined;
+    // Escopo por vínculo: quem não é owner/admin só lista salas das
+    // squads em que tem vínculo ativo (null = todas as da organização).
+    const accessibleSquadIds = await listAccessibleSquadIds(req.userId!, req.organizationId!);
+    if (accessibleSquadIds !== null && squadId && !accessibleSquadIds.includes(squadId)) {
+      res.json({ rooms: [] });
+      return;
+    }
     const rooms = await listRooms(undefined, {
       organizationId: req.organizationId!,
       squadId,
+      squadIds: !squadId && accessibleSquadIds !== null ? accessibleSquadIds : undefined,
     });
     res.json({ rooms });
   } catch {
@@ -69,6 +83,8 @@ roomRouter.post('/', async (req: AuthenticatedRequest, res) => {
   }
 
   try {
+    // null = owner/admin (todas as squads); demais, só squads com vínculo ativo.
+    const accessibleSquadIds = await listAccessibleSquadIds(req.userId!, req.organizationId!);
     let squadId = requestedSquadId ? String(requestedSquadId) : undefined;
     if (squadId) {
       const squad = await getSquad(req.organizationId!, squadId);
@@ -76,11 +92,18 @@ roomRouter.post('/', async (req: AuthenticatedRequest, res) => {
         res.status(400).json({ error: 'Squad não encontrada.' });
         return;
       }
+      if (accessibleSquadIds !== null && !accessibleSquadIds.includes(squadId)) {
+        res.status(403).json({ error: 'Você não pertence a esta squad.' });
+        return;
+      }
     } else {
       const squads = await listSquads(req.organizationId!, req.userId!);
-      squadId = squads[0]?.id;
+      squadId =
+        accessibleSquadIds === null
+          ? squads[0]?.id
+          : squads.find((squad) => accessibleSquadIds.includes(squad.id))?.id;
       if (!squadId) {
-        res.status(400).json({ error: 'Você ainda não pertence a nenhuma squad desta organização.' });
+        res.status(403).json({ error: 'Você ainda não pertence a nenhuma squad desta organização.' });
         return;
       }
     }

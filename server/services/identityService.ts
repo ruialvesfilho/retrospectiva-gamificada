@@ -539,6 +539,46 @@ export async function requireSquadAdmin(
     return { context, squad };
 }
 
+/**
+ * Acesso de leitura/uso a uma squad (ex.: criar e participar de
+ * retrospectivas): owner/admin da organização enxergam todas; os demais
+ * precisam de vínculo ativo em `squad_members` (lead ou member).
+ */
+export async function canAccessSquad(
+    userId: string,
+    organizationId: string,
+    squadId: string,
+    db?: string,
+): Promise<boolean> {
+    const context = await resolveOrganizationContext(userId, organizationId, db);
+    if (!context) return false;
+    if (canAdminOrganization(context.role)) return true;
+    const squadRole = await getSquadRole(organizationId, squadId, userId, db);
+    return squadRole !== null;
+}
+
+/**
+ * Squads acessíveis ao usuário na organização para uso operacional
+ * (retrospectivas). Retorna `null` quando o usuário administra a
+ * organização (todas as squads); caso contrário, apenas as squads com
+ * vínculo ativo — possivelmente nenhuma.
+ */
+export async function listAccessibleSquadIds(
+    userId: string,
+    organizationId: string,
+    db?: string,
+): Promise<string[] | null> {
+    const context = await resolveOrganizationContext(userId, organizationId, db);
+    if (!context) return [];
+    if (canAdminOrganization(context.role)) return null;
+    const rows = await queryAll<{ squad_id: string }>(
+        'SELECT squad_id FROM squad_members WHERE organization_id = $1 AND user_id = $2 AND left_at IS NULL',
+        [organizationId, userId],
+        db,
+    );
+    return rows.map((row) => row.squad_id);
+}
+
 export async function createSquad(
     input: {
         organizationId: string;

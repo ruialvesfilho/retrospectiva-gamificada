@@ -29,6 +29,7 @@ import {
   updateAlertConfig,
 } from './services/roomService.ts';
 import type { ParticipantStatus, StageNumber, UserProfile } from '../src/shared/retroTypes.ts';
+import { canAccessSquad } from './services/identityService.ts';
 
 interface ConnectedClient {
   ws: WebSocket;
@@ -53,6 +54,12 @@ export async function issueWebSocketTicket(
   const room = await getRoomRow(roomId, db);
   if (!room) return null;
   if (organizationId && room.organization_id !== organizationId) return null;
+  // Sem vínculo ativo com a squad da sala (e sem ser owner/admin),
+  // não há participação em tempo real — mesmo dentro da organização.
+  if (userId && room.organization_id && room.squad_id) {
+    const allowed = await canAccessSquad(userId, room.organization_id, room.squad_id, db);
+    if (!allowed) return null;
+  }
 
   const now = Date.now();
   for (const [ticket, record] of websocketTickets) {
