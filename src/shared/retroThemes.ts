@@ -260,6 +260,16 @@ export const RETRO_THEMES: Record<ThemeId, ThemeConfig> = {
         accentBg: 'bg-amber-500/10',
         barHex: '#f59e0b',
       },
+      {
+        id: 'expectations',
+        title: 'Expectativa',
+        subtitle: 'O que esperamos para a próxima sprint',
+        emoji: '🔵',
+        accentBorder: 'border-sky-500/30',
+        accentText: 'text-sky-600 dark:text-sky-400',
+        accentBg: 'bg-sky-500/10',
+        barHex: '#0ea5e9',
+      },
     ],
   },
   cidade_livre: {

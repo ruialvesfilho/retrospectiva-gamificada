@@ -40,11 +40,11 @@ test('every theme declares a banner, alt text and 2-4 columns with unique ids', 
     }
 });
 
-test('classic theme has exactly two columns and no action_plan column', () => {
+test('classic theme has exactly three columns and no action_plan column', () => {
     const classic = RETRO_THEMES.classic;
-    assert.equal(classic.columns.length, 2, 'classic must have exactly 2 columns');
+    assert.equal(classic.columns.length, 3, 'classic must have exactly 3 columns');
     const ids = classic.columns.map((c) => c.id);
-    assert.deepEqual(ids, ['went_well', 'improve']);
+    assert.deepEqual(ids, ['went_well', 'improve', 'expectations']);
     assert.equal(
         ids.includes('action_plan'),
         false,

@@ -17,7 +17,7 @@ Aplicação web em tempo real para condução de **Sprint Retrospectives gamific
   1. **Deploy & Produção** (`✅ Build Passing`, `🐛 Bugs & Hotfixes`, `⚠️ Tech Debt`, `⚡ Refatoração`)
   2. **RPG / Dungeon Crawler** (`🛡️ Buffs`, `☠️ Debuffs`, `🧪 Poções & Loot`, `⚔️ Próxima Quest`)
   3. **Pit-Stop F1** (`🏎️ Volta Rápida`, `🛑 Bandeira Amarela`, `🔧 Ajuste de Telemetria`)
-  4. **Clássico Ágil** (`🟢 O que foi bom`, `🟡 O que pode melhorar`, `🎯 Plano de ação`)
+  4. **Clássico Ágil** (`🟢 O que foi bom`, `🟡 O que pode melhorar`, `🔵 Expectativa`)
   5. **Cidade Livre** (`🏁 Missões Concluídas`, `🚨 Batidas e Fugas`, `🕶️ Informantes`, `💼 Próximo Assalto`) — hook **Nível de Procura** de 1 a 5 estrelas
   6. **Reino Cogumelo** (`🪙 Moedas Coletadas`, `🐢 Casco de Tartaruga`, `🍄 Cogumelos 1-Up`, `🟢 Cano para o Próximo Mundo`) — hook **Vidas & Cogumelos 1-Up**
 - **Fluxo Sincronizado em 6 Etapas:**
