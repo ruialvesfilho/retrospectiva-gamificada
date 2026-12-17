@@ -31,5 +31,6 @@
 
 ## 6. Publicação (autorização separada)
 
-- [ ] 6.1 Publicar com `./script/release.sh "..." --deploy` (**somente mediante autorização explícita do operador**); sem migration. Verificar health interno/público.
-- [ ] 6.2 Smoke somente-leitura em produção (health + contagens inalteradas) e recomendação operacional registrada: sala-piloto com ~15–20 pessoas antes da sessão da tribo, observando os primeiros minutos. Sincronizar `tasks.md` no git ao concluir.
+- [x] 6.1 Publicar com `./script/release.sh "..." --deploy` (**somente mediante autorização explícita do operador**); sem migration. Verificar health interno/público.
+- [x] 6.2 Smoke somente-leitura em produção (health + contagens inalteradas) e recomendação operacional registrada: sala-piloto com ~15–20 pessoas antes da sessão da tribo, observando os primeiros minutos. Sincronizar `tasks.md` no git ao concluir.
+  - Registro 6.2 (2026-12-17): release `20261217T161704Z` (commit `7143fb0`), health interno/público OK, contagens inalteradas (salas=1, users=2, persons=7). Recomendação: antes da sessão da tribo (~50 pessoas), rodar uma sala-piloto com ~15–20 pessoas e observar os primeiros minutos.
