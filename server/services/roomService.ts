@@ -20,6 +20,7 @@ import type {
   AlertLevel,
   AlertThresholds,
   AlertTimerKind,
+  BadgeAward,
   CardRecord,
   ClusterRecord,
   KudosRecord,
@@ -403,8 +404,13 @@ export async function setParticipantStatus(
   email: string,
   status: ParticipantStatus,
   db?: string,
-): Promise<void> {
-  await execute('UPDATE participantes SET status = $1 WHERE sala_id = $2 AND email = $3', [status, roomId, email], db);
+): Promise<boolean> {
+  const changes = await execute(
+    'UPDATE participantes SET status = $1 WHERE sala_id = $2 AND email = $3 AND status <> $1',
+    [status, roomId, email],
+    db,
+  );
+  return changes > 0;
 }
 
 export async function recalculateRoomBossAndXp(roomId: string, db?: string): Promise<{
@@ -784,11 +790,35 @@ export async function submitRotiVote(
   await recalculateRoomBossAndXp(roomId, db);
 }
 
-export async function getRoomSnapshot(
+export interface RoomVoteRecord {
+  targetType: VoteTargetType;
+  targetId: string;
+  voterEmail: string;
+}
+
+/**
+ * Montagem única dos dados da sala (Fase 5): todas as consultas partem daqui,
+ * uma vez por distribuição. Campos por espectador são derivados em memória
+ * por `deriveRoomSnapshotForViewer`, sem novas consultas.
+ */
+export interface RoomSnapshotBase {
+  room: RoomMetadata;
+  participants: ParticipantRecord[];
+  kudos: KudosRecord[];
+  clusters: ClusterRecord[];
+  /** Cards com `userVoted=false` (placeholder; a derivação corrige por espectador). */
+  cards: CardRecord[];
+  allVotes: RoomVoteRecord[];
+  actions: ActionItemRecord[];
+  roti: RotiRecord[];
+  badges: BadgeAward[];
+  powerUps: PowerUpEvent[];
+}
+
+export async function buildRoomSnapshotBase(
   roomId: string,
-  viewerEmail: string,
   db?: string,
-): Promise<RoomSnapshot | null> {
+): Promise<RoomSnapshotBase | null> {
   const roomRow = await getRoomRow(roomId, db);
   if (!roomRow) return null;
 
@@ -835,17 +865,15 @@ export async function getRoomSnapshot(
     createdAt: c.created_at,
   }));
 
-  const cardRows = (await queryAll<{ id: string; sala_id: string; column_id: string; cluster_id: string | null; content: string; author_user_id: string | null; author_email: string; author_name: string; author_avatar: string; position: number; vote_count: number; user_voted: number; created_at: string; }>(
+  const cardRows = (await queryAll<{ id: string; sala_id: string; column_id: string; cluster_id: string | null; content: string; author_user_id: string | null; author_email: string; author_name: string; author_avatar: string; position: number; vote_count: number; created_at: string; }>(
     `
     SELECT c.*,
       (SELECT COUNT(*) FROM votos v
-        WHERE v.target_type = 'card' AND v.target_id = c.id) as vote_count,
-      (SELECT COUNT(*) FROM votos v
-        WHERE v.target_type = 'card' AND v.target_id = c.id AND v.participante_email = $1) as user_voted
+        WHERE v.target_type = 'card' AND v.target_id = c.id) as vote_count
     FROM cards c
-    WHERE c.sala_id = $2
+    WHERE c.sala_id = $1
     ORDER BY c.position ASC, c.created_at ASC
-  `, [viewerEmail, roomId], db));
+  `, [roomId], db));
 
   const fullCards: CardRecord[] = cardRows.map((c) => ({
     id: c.id,
@@ -859,22 +887,20 @@ export async function getRoomSnapshot(
     authorAvatar: c.author_avatar as CardRecord['authorAvatar'],
     position: c.position,
     voteCount: c.vote_count,
-    userVoted: Boolean(c.user_voted),
+    userVoted: false,
     createdAt: c.created_at,
   }));
 
-  const voteTargets =
-    room.stage >= 4 ? await buildVoteTargets(roomId, viewerEmail, fullCards, clusters, db) : [];
-
-  // Votes cast on a group live on the group, so grouped cards read zero from the
-  // card query. Resolve the effective totals before ordering the board.
-  const { cardTotals } = resolveVoteTotals({ cards: fullCards, voteTargets });
-  const orderedCards = room.stage >= 5 ? sortCardsByPriority(fullCards, cardTotals) : fullCards;
-  const visibleCards = redactBoardForUser(orderedCards, room.stage, viewerEmail);
-
-  const usedVotes = (
-    (await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM votos WHERE sala_id = $1 AND participante_email = $2', [roomId, viewerEmail], db))!
-  ).c;
+  const voteRows = (await queryAll<{ target_type: VoteTargetType; target_id: string; participante_email: string }>(
+    'SELECT target_type, target_id, participante_email FROM votos WHERE sala_id = $1',
+    [roomId],
+    db,
+  ));
+  const allVotes: RoomVoteRecord[] = voteRows.map((v) => ({
+    targetType: v.target_type,
+    targetId: v.target_id,
+    voterEmail: v.participante_email,
+  }));
 
   const actionRows = (await queryAll<{ id: string; sala_id: string; linked_card_id: string | null; linked_cluster_id: string | null; topic_label: string | null; title: string; acceptance_criteria: string; due_date: string; assignees_json: string; completed: number; created_by: string; created_at: string; }>('SELECT * FROM plano_acao WHERE sala_id = $1 ORDER BY created_at DESC', [roomId], db));
 
@@ -926,38 +952,88 @@ export async function getRoomSnapshot(
     participants,
     kudos,
     clusters,
-    cards: visibleCards,
+    cards: fullCards,
+    allVotes,
     actions,
     roti,
     badges,
-    remainingVotes: Math.max(0, room.maxVotesPerUser - usedVotes),
     powerUps,
-    voteTargets,
   };
 }
 
 /**
- * Builds the aggregate voting targets for a room: one target per group (cluster),
- * containing its member cards, plus one target per ungrouped card.
+ * Deriva, em memória e sem consultas, o snapshot de um espectador a partir
+ * da montagem base: seus votos (`userVoted`), votos restantes, alvos de
+ * voto (etapas ≥4) e a ocultação dos cards alheios na etapa de escrita.
  */
-async function buildVoteTargets(
-  roomId: string,
+export function deriveRoomSnapshotForViewer(
+  base: RoomSnapshotBase,
   viewerEmail: string,
-  cards: CardRecord[],
-  clusters: ClusterRecord[],
-  db: string | undefined,
-): Promise<VoteTargetRecord[]> {
+): RoomSnapshot {
   const counts = new Map<string, { total: number; mine: number }>();
-  const rows = (await queryAll<{ target_type: VoteTargetType; target_id: string; total: number; mine: number; }>(
-    `SELECT target_type, target_id,
-              COUNT(*) as total,
-              SUM(CASE WHEN participante_email = $1 THEN 1 ELSE 0 END) as mine
-       FROM votos WHERE sala_id = $2
-       GROUP BY target_type, target_id`, [viewerEmail, roomId], db));
-  for (const r of rows) {
-    counts.set(`${r.target_type}:${r.target_id}`, { total: r.total, mine: r.mine });
+  const myCardVotes = new Set<string>();
+  let usedVotes = 0;
+  for (const vote of base.allVotes) {
+    const key = `${vote.targetType}:${vote.targetId}`;
+    const stat = counts.get(key) ?? { total: 0, mine: 0 };
+    stat.total += 1;
+    if (vote.voterEmail === viewerEmail) {
+      stat.mine += 1;
+      usedVotes += 1;
+      if (vote.targetType === 'card') {
+        myCardVotes.add(vote.targetId);
+      }
+    }
+    counts.set(key, stat);
   }
 
+  const cards: CardRecord[] = base.cards.map((card) =>
+    myCardVotes.has(card.id) ? { ...card, userVoted: true } : card,
+  );
+
+  const voteTargets =
+    base.room.stage >= 4 ? buildVoteTargetsFromCounts(counts, cards, base.clusters) : [];
+
+  // Votes cast on a group live on the group, so grouped cards read zero from the
+  // card query. Resolve the effective totals before ordering the board.
+  const { cardTotals } = resolveVoteTotals({ cards, voteTargets });
+  const orderedCards = base.room.stage >= 5 ? sortCardsByPriority(cards, cardTotals) : cards;
+  const visibleCards = redactBoardForUser(orderedCards, base.room.stage, viewerEmail);
+
+  return {
+    room: base.room,
+    participants: base.participants,
+    kudos: base.kudos,
+    clusters: base.clusters,
+    cards: visibleCards,
+    actions: base.actions,
+    roti: base.roti,
+    badges: base.badges,
+    remainingVotes: Math.max(0, base.room.maxVotesPerUser - usedVotes),
+    powerUps: base.powerUps,
+    voteTargets,
+  };
+}
+
+export async function getRoomSnapshot(
+  roomId: string,
+  viewerEmail: string,
+  db?: string,
+): Promise<RoomSnapshot | null> {
+  const base = await buildRoomSnapshotBase(roomId, db);
+  return base ? deriveRoomSnapshotForViewer(base, viewerEmail) : null;
+}
+
+/**
+ * Builds the aggregate voting targets for a room: one target per group (cluster),
+ * containing its member cards, plus one target per ungrouped card. Pure: totals
+ * come from the votes already fetched in the base assembly.
+ */
+function buildVoteTargetsFromCounts(
+  counts: Map<string, { total: number; mine: number }>,
+  cards: CardRecord[],
+  clusters: ClusterRecord[],
+): VoteTargetRecord[] {
   const targets: VoteTargetRecord[] = [];
   const cardsByCluster = new Map<string, CardRecord[]>();
 

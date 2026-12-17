@@ -22,6 +22,8 @@ import {
 } from './boardService.ts';
 import {
   assertRoomOpen,
+  buildRoomSnapshotBase,
+  deriveRoomSnapshotForViewer,
   closeRoom,
   controlExecutionTimer,
   controlTopicTimer,
@@ -838,4 +840,86 @@ test('ws ticket é negado para membro sem vínculo com a squad da sala', async (
     await issueWebSocketTicket(room.id, alice, testTenancy.organizationId, testTenancy.aliceUserId, db),
     'owner recebe ticket em qualquer squad',
   );
+});
+
+test('fase5: derivação por espectador preserva redação, votos individuais e ordenação', async () => {
+  const db = await makeTempDb();
+  const room = await createRoom(
+    {
+      name: 'Sprint derivação',
+      theme: 'deploy',
+      maxVotesPerUser: 3,
+      facilitator: alice,
+      organizationId: testTenancy.organizationId,
+      squadId: testTenancy.squadId,
+      facilitatorUserId: testTenancy.aliceUserId,
+    },
+    db,
+  );
+  await joinOrUpdateParticipant(room.id, bob, true, db);
+  await setRoomStage(room.id, alice.email, 2, db);
+  const cardAlice = await createCard(room.id, alice, 'build_passing', 'Card da Alice', db);
+  const cardBob = await createCard(room.id, bob, 'bugs_hotfixes', 'Card do Bob', db);
+
+  // Stage 2: cada autor vê só o próprio card; a derivação é idêntica à do snapshot público.
+  const baseStage2 = (await buildRoomSnapshotBase(room.id, db))!;
+  for (const viewer of [alice, bob]) {
+    assert.deepEqual(
+      deriveRoomSnapshotForViewer(baseStage2, viewer.email),
+      await getRoomSnapshot(room.id, viewer.email, db),
+      `derive ≡ getRoomSnapshot para ${viewer.email} no estágio 2`,
+    );
+  }
+  const aliceView2 = deriveRoomSnapshotForViewer(baseStage2, alice.email);
+  assert.equal(aliceView2.cards.find((c) => c.id === cardAlice)?.content, 'Card da Alice');
+  assert.equal(aliceView2.cards.find((c) => c.id === cardBob)?.redacted, true);
+  const bobView2 = deriveRoomSnapshotForViewer(baseStage2, bob.email);
+  assert.equal(bobView2.cards.find((c) => c.id === cardAlice)?.redacted, true);
+  assert.equal(bobView2.cards.find((c) => c.id === cardBob)?.content, 'Card do Bob');
+
+  // Stage 3: agrupa o card do Bob com um segundo card dele.
+  await setRoomStage(room.id, alice.email, 3, db);
+  const cardBob2 = await createCard(room.id, bob, 'bugs_hotfixes', 'Outro card do Bob', db);
+  await moveOrClusterCard(
+    room.id,
+    bob.email,
+    { cardId: cardBob2, targetColumnId: 'bugs_hotfixes', mergeWithCardId: cardBob },
+    db,
+  );
+
+  // Stage 4: Bob vota no grupo e no card da Alice; Alice vota só no card dela.
+  await setRoomStage(room.id, alice.email, 4, db);
+  const clusterId = (await getRoomSnapshot(room.id, alice.email, db))!.clusters[0].id;
+  await toggleVote(room.id, bob.email, 'cluster', clusterId, db);
+  await toggleVote(room.id, bob.email, 'card', cardAlice, db);
+  await toggleVote(room.id, alice.email, 'card', cardAlice, db);
+
+  const baseStage4 = (await buildRoomSnapshotBase(room.id, db))!;
+  const bobView4 = deriveRoomSnapshotForViewer(baseStage4, bob.email);
+  const clusterForBob = bobView4.voteTargets.find((t) => t.id === clusterId)!;
+  assert.equal(clusterForBob.voteCount, 1);
+  assert.equal(clusterForBob.userVoted, true);
+  const cardAliceForBob = bobView4.voteTargets.find((t) => t.id === cardAlice)!;
+  assert.equal(cardAliceForBob.voteCount, 2);
+  assert.equal(cardAliceForBob.userVoted, true);
+  assert.equal(bobView4.cards.find((c) => c.id === cardAlice)?.userVoted, true);
+  assert.equal(bobView4.cards.find((c) => c.id === cardBob)?.userVoted, false);
+  assert.equal(bobView4.remainingVotes, 1);
+
+  const aliceView4 = deriveRoomSnapshotForViewer(baseStage4, alice.email);
+  const clusterForAlice = aliceView4.voteTargets.find((t) => t.id === clusterId)!;
+  assert.equal(clusterForAlice.userVoted, false);
+  assert.equal(aliceView4.cards.find((c) => c.id === cardAlice)?.userVoted, true);
+  assert.equal(aliceView4.remainingVotes, 2);
+  assert.deepEqual(
+    deriveRoomSnapshotForViewer(baseStage4, alice.email),
+    await getRoomSnapshot(room.id, alice.email, db),
+    'derive ≡ getRoomSnapshot para Alice no estágio 4',
+  );
+
+  // Stage 5: ordenação por prioridade usa os totais resolvidos por espectador.
+  await setRoomStage(room.id, alice.email, 5, db);
+  const stage5 = (await getRoomSnapshot(room.id, bob.email, db))!;
+  assert.equal(stage5.cards[0].id, cardAlice, 'card com 2 votos lidera a ordenação');
+  assert.deepEqual(new Set(stage5.cards.slice(1).map((c) => c.id)), new Set([cardBob, cardBob2]));
 });

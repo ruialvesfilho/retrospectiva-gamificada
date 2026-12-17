@@ -19,8 +19,9 @@ import {
   controlTopicTimer,
   evaluateStageBudgetAlerts,
   evaluateTimerAlerts,
+  buildRoomSnapshotBase,
+  deriveRoomSnapshotForViewer,
   getRoomRow,
-  getRoomSnapshot,
   joinOrUpdateParticipant,
   setParticipantConnection,
   setParticipantStatus,
@@ -91,16 +92,79 @@ async function consumeWebSocketTicket(
   };
 }
 
-export async function broadcastRoomSnapshot(roomId: string): Promise<void> {
-  const clients = roomClients.get(roomId);
-  if (!clients || clients.size === 0) return;
+/** Janela de coalescência de rajadas (Fase 5): mutações quase simultâneas viram uma única distribuição. */
+const ROOM_BROADCAST_COALESCE_MS = 100;
 
-  for (const client of clients) {
-    if (client.ws.readyState !== WebSocket.OPEN) continue;
-    const snapshot = await getRoomSnapshot(roomId, client.user.email);
-    if (!snapshot) continue;
-    client.ws.send(JSON.stringify({ type: 'room:state', payload: snapshot }));
+interface RoomBroadcastState {
+  revision: number;
+  dirty: boolean;
+  flushing: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const roomBroadcastStates = new Map<string, RoomBroadcastState>();
+
+function broadcastStateFor(roomId: string): RoomBroadcastState {
+  let state = roomBroadcastStates.get(roomId);
+  if (!state) {
+    state = { revision: 0, dirty: false, flushing: false, timer: null };
+    roomBroadcastStates.set(roomId, state);
   }
+  return state;
+}
+
+/**
+ * Agenda a distribuição do snapshot da sala ao fim da janela de coalescência.
+ * Chamadas repetidas dentro da janela não empilham montagens: o flush monta
+ * os dados uma única vez e deriva a visão de cada espectador em memória.
+ */
+export function scheduleRoomBroadcast(roomId: string): void {
+  const state = broadcastStateFor(roomId);
+  state.dirty = true;
+  if (state.timer || state.flushing) return;
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    void flushRoomBroadcast(roomId);
+  }, ROOM_BROADCAST_COALESCE_MS);
+  state.timer.unref?.();
+}
+
+async function flushRoomBroadcast(roomId: string): Promise<void> {
+  const state = broadcastStateFor(roomId);
+  if (state.flushing) {
+    state.dirty = true;
+    return;
+  }
+  state.flushing = true;
+  try {
+    state.dirty = false;
+    const clients = roomClients.get(roomId);
+    if (!clients || clients.size === 0) return;
+    const base = await buildRoomSnapshotBase(roomId);
+    if (!base) return;
+    const revision = ++state.revision;
+    for (const client of clients) {
+      if (client.ws.readyState !== WebSocket.OPEN) continue;
+      const snapshot = deriveRoomSnapshotForViewer(base, client.user.email);
+      snapshot.revision = revision;
+      client.ws.send(JSON.stringify({ type: 'room:state', payload: snapshot }));
+    }
+  } catch (err) {
+    console.error(`[ws] falha ao distribuir snapshot da sala ${roomId}:`, err);
+  } finally {
+    state.flushing = false;
+    if (state.dirty) {
+      scheduleRoomBroadcast(roomId);
+    }
+  }
+}
+
+/**
+ * Compatibilidade para chamadores HTTP/timer: agenda a distribuição
+ * coalescida do snapshot em vez de montar um snapshot por cliente.
+ */
+export async function broadcastRoomSnapshot(roomId: string): Promise<void> {
+  scheduleRoomBroadcast(roomId);
 }
 
 export function broadcastRoomEvent(roomId: string, type: string, payload: unknown): void {
@@ -138,11 +202,11 @@ export async function runTimerAlertPass(): Promise<void> {
   for (const alert of alerts) {
     broadcastRoomEvent(alert.roomId, 'timer:alert', alert);
     // Keep clients' displayed time authoritative alongside the alert.
-    await broadcastRoomSnapshot(alert.roomId);
+    scheduleRoomBroadcast(alert.roomId);
   }
   for (const alert of stageAlerts) {
     broadcastRoomEvent(alert.roomId, 'stage:budget-alert', alert);
-    await broadcastRoomSnapshot(alert.roomId);
+    scheduleRoomBroadcast(alert.roomId);
   }
 }
 
@@ -194,7 +258,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
     roomClients.get(roomId)!.add(client);
 
     await joinOrUpdateParticipant(roomId, user, true, undefined, ctx.userId);
-    await broadcastRoomSnapshot(roomId);
+    scheduleRoomBroadcast(roomId);
 
     ws.on('message', async (raw) => {
       try {
@@ -205,8 +269,10 @@ export function initWebSocketServer(httpServer: HttpServer): void {
           case 'presence:status': {
             const st = String(p.status || 'idle') as ParticipantStatus;
             if (st === 'idle' || st === 'typing' || st === 'ready') {
-              await setParticipantStatus(roomId, user.email, st);
-              await broadcastRoomSnapshot(roomId);
+              const changed = await setParticipantStatus(roomId, user.email, st);
+              if (changed) {
+                broadcastRoomEvent(roomId, 'presence:updated', { email: user.email, status: st });
+              }
             }
             break;
           }
@@ -217,7 +283,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               Number(p.battery ?? 80),
               String(p.commitMessage ?? ''),
             );
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'kudos:send': {
@@ -228,19 +294,19 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               String(p.badge ?? 'PR Aprovado com Louvor'),
               String(p.message ?? ''),
             );
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             broadcastRoomEvent(roomId, 'kudos:added', { from: user.name, toEmail: p.toEmail });
             break;
           }
           case 'card:create': {
             await createCard(roomId, user, String(p.columnId ?? ''), String(p.content ?? ''), undefined, ctx.userId);
             await setParticipantStatus(roomId, user.email, 'idle');
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'card:delete': {
             await deleteCard(roomId, user.email, String(p.cardId ?? ''));
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'card:move': {
@@ -253,31 +319,31 @@ export function initWebSocketServer(httpServer: HttpServer): void {
                 typeof p.mergeWithCardId === 'string' ? p.mergeWithCardId : null,
               newPosition: typeof p.newPosition === 'number' ? p.newPosition : 0,
             });
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'card:ungroup': {
             await ungroupCard(roomId, String(p.cardId ?? ''));
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'cluster:rename': {
             await renameCluster(roomId, String(p.clusterId ?? ''), String(p.title ?? ''));
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'vote:toggle': {
             const targetType = p.targetType === 'cluster' ? 'cluster' : 'card';
             const targetId = String(p.targetId ?? p.cardId ?? '');
             await toggleVote(roomId, user.email, targetType, targetId);
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'stage:set': {
             const stage = Number(p.stage ?? 1) as StageNumber;
             const prevBoss = (await getRoomRow(roomId))?.boss_defeated;
             const updated = await setRoomStage(roomId, user.email, stage);
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             if (!prevBoss && updated.bossDefeated) {
               broadcastRoomEvent(roomId, 'boss:defeated', { roomId });
             }
@@ -286,7 +352,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
           case 'timer:control': {
             const action = String(p.action ?? 'pause') as 'start' | 'pause' | 'reset' | 'extend';
             await controlExecutionTimer(roomId, user.email, action, undefined, Number(p.extendBySec ?? 300));
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'topic_timer:control': {
@@ -302,7 +368,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               title: typeof p.title === 'string' ? p.title : null,
               durationSec: typeof p.durationSec === 'number' ? p.durationSec : 480,
             });
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'action:create': {
@@ -317,12 +383,12 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               linkedCardId: typeof p.linkedCardId === 'string' ? p.linkedCardId : null,
               linkedClusterId: typeof p.linkedClusterId === 'string' ? p.linkedClusterId : null,
             });
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'action:toggle': {
             await toggleActionCompleted(roomId, String(p.actionId ?? ''));
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'roti:submit': {
@@ -333,7 +399,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
               Number(p.score ?? 5),
               String(p.comment ?? ''),
             );
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             const nowBoss = (await getRoomRow(roomId))?.boss_defeated;
             if (!prevBoss && nowBoss) {
               broadcastRoomEvent(roomId, 'boss:defeated', { roomId });
@@ -342,7 +408,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
           }
           case 'room:close': {
             const { closedAt } = await closeRoom(roomId, user.email);
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             broadcastRoomClosure(roomId, closedAt);
             break;
           }
@@ -353,7 +419,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
                 typeof p.stageBudgetAlertsEnabled === 'boolean' ? p.stageBudgetAlertsEnabled : undefined,
               thresholds: p.thresholds as { warningSec?: number; urgencySec?: number } | undefined,
             });
-            await broadcastRoomSnapshot(roomId);
+            scheduleRoomBroadcast(roomId);
             break;
           }
           case 'ping': {
@@ -377,7 +443,7 @@ export function initWebSocketServer(httpServer: HttpServer): void {
         if (set.size === 0) {
           roomClients.delete(roomId);
         } else {
-          await broadcastRoomSnapshot(roomId);
+          scheduleRoomBroadcast(roomId);
         }
       }
     });

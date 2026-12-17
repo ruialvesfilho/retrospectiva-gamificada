@@ -20,6 +20,8 @@ import {
   resolveVoteTotals,
   selectActionTopics,
   sortCardsByPriority,
+  applyPresenceToSnapshot,
+  shouldApplySnapshotRevision,
   validateCorporateEmail,
 } from './retroLogic.ts';
 import type { CardRecord, ClusterRecord, RoomMetadata, VoteTargetRecord } from './retroTypes.ts';
@@ -896,4 +898,30 @@ test('architect badge goes to the most voted group over a loose card', () => {
   assert.ok(architect);
   assert.equal(architect.winnerEmail, 'group-author@x.com');
   assert.equal(architect.metricLabel, '4 votos');
+});
+
+test('shouldApplySnapshotRevision aplica só revisões mais novas (sem revisão sempre aplica)', () => {
+  assert.equal(shouldApplySnapshotRevision(null, 1), true);
+  assert.equal(shouldApplySnapshotRevision(undefined, 1), true);
+  assert.equal(shouldApplySnapshotRevision(5, 6), true);
+  assert.equal(shouldApplySnapshotRevision(5, 5), false);
+  assert.equal(shouldApplySnapshotRevision(6, 5), false);
+  assert.equal(shouldApplySnapshotRevision(5, undefined), true);
+  assert.equal(shouldApplySnapshotRevision(null, undefined), true);
+});
+
+test('applyPresenceToSnapshot funde presença só no participante correspondente', () => {
+  const snapshot = {
+    participants: [
+      { email: 'a@empresa.com', status: 'idle' as const },
+      { email: 'b@empresa.com', status: 'ready' as const },
+    ],
+  };
+  const updated = applyPresenceToSnapshot(snapshot, 'a@empresa.com', 'typing');
+  assert.notEqual(updated, snapshot);
+  assert.equal(updated.participants[0].status, 'typing');
+  assert.equal(updated.participants[1], snapshot.participants[1]);
+  // Sem mudança ou participante desconhecido: mesma referência.
+  assert.equal(applyPresenceToSnapshot(updated, 'a@empresa.com', 'typing'), updated);
+  assert.equal(applyPresenceToSnapshot(snapshot, 'ninguem@empresa.com', 'typing'), snapshot);
 });

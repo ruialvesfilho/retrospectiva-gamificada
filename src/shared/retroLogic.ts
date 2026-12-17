@@ -7,6 +7,7 @@ import type {
   ClusterRecord,
   KudosRecord,
   ParticipantRecord,
+  ParticipantStatus,
   PacingResult,
   RoomMetadata,
   RotiRecord,
@@ -872,4 +873,36 @@ export function computeThemeHookMetrics(params: {
   }
 
   return null;
+}
+
+/**
+ * Fase 5: snapshots distribuídos carregam uma revisão monotônica por sala.
+ * Aplica somente revisões mais novas que a última aplicada; payloads sem
+ * revisão (snapshot HTTP inicial ou servidor antigo) sempre aplicam.
+ */
+export function shouldApplySnapshotRevision(
+  lastRevision: number | null | undefined,
+  incomingRevision: number | null | undefined,
+): boolean {
+  if (incomingRevision === null || incomingRevision === undefined) return true;
+  if (lastRevision === null || lastRevision === undefined) return true;
+  return incomingRevision > lastRevision;
+}
+
+/**
+ * Fase 5: funde um evento leve de presença no snapshot local, tocando apenas
+ * o participante correspondente. Retorna a mesma referência quando nada muda.
+ */
+export function applyPresenceToSnapshot<T extends { participants: { email: string; status: ParticipantStatus }[] }>(
+  snapshot: T,
+  email: string,
+  status: ParticipantStatus,
+): T {
+  let changed = false;
+  const participants = snapshot.participants.map((participant) => {
+    if (participant.email !== email || participant.status === status) return participant;
+    changed = true;
+    return { ...participant, status };
+  });
+  return changed ? { ...snapshot, participants } : snapshot;
 }

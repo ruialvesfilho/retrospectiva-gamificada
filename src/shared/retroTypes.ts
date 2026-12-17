@@ -247,6 +247,8 @@ export interface RoomSnapshot {
   remainingVotes: number;
   powerUps: PowerUpEvent[];
   voteTargets: VoteTargetRecord[];
+  /** Revisão monotônica da distribuição WebSocket (Fase 5); ausente no snapshot HTTP inicial. */
+  revision?: number;
 }
 
 /**

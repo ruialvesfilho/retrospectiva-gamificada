@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomSnapshot, StageBudgetAlertPayload, TimerAlertPayload } from '../shared/retroTypes';
+import { applyPresenceToSnapshot, shouldApplySnapshotRevision } from '../shared/retroLogic';
+import type { ParticipantStatus } from '../shared/retroTypes';
 
 export type SocketConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -29,6 +31,8 @@ export function useRetroSocket({
   const [loading, setLoading] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const lastRevisionRef = useRef<number | null>(null);
+  const lastPresenceSentRef = useRef<string | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const callbacksRef = useRef({ onToast, onBossDefeated, onRoomClosed, onTimerAlert, onStageBudgetAlert });
   callbacksRef.current = { onToast, onBossDefeated, onRoomClosed, onTimerAlert, onStageBudgetAlert };
@@ -45,6 +49,9 @@ export function useRetroSocket({
       });
       if (res.ok) {
         const data = (await res.json()) as RoomSnapshot;
+        if (data.revision !== undefined && data.revision !== null) {
+          lastRevisionRef.current = data.revision;
+        }
         setSnapshot(data);
       }
     } finally {
@@ -59,6 +66,8 @@ export function useRetroSocket({
       return;
     }
 
+    lastRevisionRef.current = null;
+    lastPresenceSentRef.current = null;
     let cancelled = false;
     let attempt = 0;
     let connect: () => Promise<void>;
@@ -107,7 +116,18 @@ export function useRetroSocket({
           try {
             const msg = JSON.parse(String(event.data)) as { type: string; payload: unknown };
             if (msg.type === 'room:state') {
-              setSnapshot(msg.payload as RoomSnapshot);
+              const incoming = msg.payload as RoomSnapshot;
+              if (shouldApplySnapshotRevision(lastRevisionRef.current, incoming.revision)) {
+                if (incoming.revision !== undefined && incoming.revision !== null) {
+                  lastRevisionRef.current = incoming.revision;
+                }
+                setSnapshot(incoming);
+              }
+            } else if (msg.type === 'presence:updated') {
+              const presence = msg.payload as { email: string; status: ParticipantStatus };
+              setSnapshot((prev) =>
+                prev ? applyPresenceToSnapshot(prev, presence.email, presence.status) : prev,
+              );
             } else if (msg.type === 'kudos:added') {
               const p = msg.payload as { from: string };
               callbacksRef.current.onToast?.(`Kudos enviado por ${p.from}!`, 'success');
@@ -161,6 +181,13 @@ export function useRetroSocket({
   }, [roomId, token, organizationId, fetchInitialSnapshot]);
 
   const sendEvent = useCallback((type: string, payload: Record<string, unknown> = {}) => {
+    // Dedupe na origem: presença só é transmitida na transição de status
+    // (o servidor continua sendo a guarda contra status repetido).
+    if (type === 'presence:status') {
+      const status = String(payload.status ?? '');
+      if (status && status === lastPresenceSentRef.current) return;
+      if (status) lastPresenceSentRef.current = status;
+    }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type, payload }));
     }
