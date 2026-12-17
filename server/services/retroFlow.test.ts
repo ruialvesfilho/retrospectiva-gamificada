@@ -6,10 +6,12 @@ import { runMigrations } from '../db/migrate.ts';
 import {
   addSquadMember,
   canAccessSquad,
+  canCreateRoomInSquad,
   createOrganizationWithOwner,
   createSquad,
   findOrCreateUserForLogin,
   listAccessibleSquadIds,
+  listSquads,
 } from './identityService.ts';
 import { issueWebSocketTicket } from '../wsManager.ts';
 import {
@@ -840,6 +842,45 @@ test('ws ticket é negado para membro sem vínculo com a squad da sala', async (
     await issueWebSocketTicket(room.id, alice, testTenancy.organizationId, testTenancy.aliceUserId, db),
     'owner recebe ticket em qualquer squad',
   );
+});
+
+
+test('criação de sala: só lead com pessoa vinculada; owner é isento', async () => {
+  const db = await makeTempDb();
+  const { carolUser, daveUser, otherSquad } = await makeSquadAccessFixture(db);
+  const orgId = testTenancy.organizationId;
+  const squadId = testTenancy.squadId;
+
+  // Owner da organização: cria em qualquer squad, mesmo sem ficha de pessoa.
+  assert.equal(await canCreateRoomInSquad(testTenancy.aliceUserId, orgId, otherSquad.id, db), true);
+
+  // Member da squad (Dave) e membro sem squad (Carol): não criam.
+  assert.equal(await canCreateRoomInSquad(daveUser.id, orgId, squadId, db), false);
+  assert.equal(await canCreateRoomInSquad(carolUser.id, orgId, squadId, db), false);
+
+  // Dave promovido a lead, ainda sem pessoa vinculada: não cria.
+  await execute(
+    "UPDATE squad_members SET squad_role = 'lead' WHERE organization_id = $1 AND squad_id = $2 AND user_id = $3",
+    [orgId, squadId, daveUser.id],
+    db,
+  );
+  assert.equal(await canCreateRoomInSquad(daveUser.id, orgId, squadId, db), false);
+
+  // Com ficha de pessoa ativa vinculada ao login: cria; listSquads reflete.
+  await execute(
+    `INSERT INTO persons (id, organization_id, squad_id, user_id, name, email, job_title, status)
+     VALUES ($1, $2, $3, $4, 'Dave', 'dave@suaempresa.com.br', 'Dev', 'active')`,
+    [`person-test-${daveUser.id}`, orgId, squadId, daveUser.id],
+    db,
+  );
+  assert.equal(await canCreateRoomInSquad(daveUser.id, orgId, squadId, db), true);
+  const squadsForDave = await listSquads(orgId, daveUser.id, {}, db);
+  assert.equal(squadsForDave.find((s) => s.id === squadId)?.can_create_room, true);
+  assert.equal(squadsForDave.find((s) => s.id === otherSquad.id)?.can_create_room, false);
+
+  // Pessoa não ativa (on_leave) deixa de liberar a criação.
+  await execute('UPDATE persons SET status = $1 WHERE user_id = $2', ['on_leave', daveUser.id], db);
+  assert.equal(await canCreateRoomInSquad(daveUser.id, orgId, squadId, db), false);
 });
 
 test('fase5: derivação por espectador preserva redação, votos individuais e ordenação', async () => {

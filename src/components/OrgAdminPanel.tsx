@@ -15,6 +15,7 @@ export interface SquadSummary {
     tribe_id: string | null;
     mission: string | null;
     my_role?: string | null;
+    can_create_room?: boolean;
 }
 
 export interface TribeSummary {

@@ -405,6 +405,45 @@ test('fase2: entrada por domínio declarado concede member sem squad; demais cas
     assert.equal(await getMembership(maria.id, org.id, db), null);
 });
 
+
+test('fase2: entrada por domínio vincula member à Tribo Comercial (idempotente, sem rebaixar lead)', async () => {
+    const db = await makeTestDb();
+    const owner = await createUser('dono2@empresa.com', db);
+    const org = await createOrganizationWithOwner(
+        { name: 'Empresa Tribo', creatorUserId: owner.id, allowedEmailDomains: ['empresa2.com'] },
+        db,
+    );
+    const tribo = await createSquad(
+        { organizationId: org.id, name: 'Tribo Comercial', actorUserId: owner.id },
+        db,
+    );
+
+    const novo = await createUser('novo@empresa2.com', db);
+    assert.deepEqual(await ensureDomainOrganizationMemberships(novo.id, db), [org.id]);
+    assert.equal(await getSquadRole(org.id, tribo.id, novo.id, db), 'member');
+
+    // Idempotente na segunda chamada (membership já existente).
+    assert.deepEqual(await ensureDomainOrganizationMemberships(novo.id, db), []);
+    assert.equal(await getSquadRole(org.id, tribo.id, novo.id, db), 'member');
+
+    // Lead pré-existente não é rebaixado para member pelo auto-vínculo.
+    const lider = await createUser('lider@empresa2.com', db);
+    await ensureDomainOrganizationMemberships(lider.id, db);
+    await execute(
+        "UPDATE squad_members SET squad_role = 'lead' WHERE organization_id = $1 AND squad_id = $2 AND user_id = $3",
+        [org.id, tribo.id, lider.id],
+        db,
+    );
+    assert.equal(await getSquadRole(org.id, tribo.id, lider.id, db), 'lead');
+    await ensureDomainOrganizationMemberships(lider.id, db);
+    assert.equal(await getSquadRole(org.id, tribo.id, lider.id, db), 'lead');
+
+    // Domínio sem correspondência: sem membership e sem vínculo de squad.
+    const externo = await createUser('externo@outro2.com', db);
+    assert.deepEqual(await ensureDomainOrganizationMemberships(externo.id, db), []);
+    assert.equal(await getSquadRole(org.id, tribo.id, externo.id, db), null);
+});
+
 test('fase2: tribos agrupam squads, arquivar desvincula e squad sem tribo segue utilizável', async () => {
     const db = await makeTestDb();
     const owner = await createUser('dono@empresa.com', db);

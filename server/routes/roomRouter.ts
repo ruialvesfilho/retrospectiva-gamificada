@@ -3,7 +3,7 @@ import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireOrganizationContext } from '../tenancyContext.ts';
 import { toggleActionCompleted } from '../services/boardService.ts';
 import { buildRoomReport } from '../services/reportService.ts';
-import { canAccessSquad, getSquad, listAccessibleSquadIds, listSquads } from '../services/identityService.ts';
+import { canAccessSquad, canCreateRoomInSquad, getSquad, listAccessibleSquadIds, listSquads } from '../services/identityService.ts';
 import {
   closeRoom,
   createRoom,
@@ -83,8 +83,9 @@ roomRouter.post('/', async (req: AuthenticatedRequest, res) => {
   }
 
   try {
-    // null = owner/admin (todas as squads); demais, só squads com vínculo ativo.
-    const accessibleSquadIds = await listAccessibleSquadIds(req.userId!, req.organizationId!);
+    // Criação exige ser lead da squad com ficha de pessoa ativa vinculada ao
+    // login (owner/admin mantêm o poder em qualquer squad). Participar de
+    // salas segue dependendo apenas do vínculo ativo em squad_members.
     let squadId = requestedSquadId ? String(requestedSquadId) : undefined;
     if (squadId) {
       const squad = await getSquad(req.organizationId!, squadId);
@@ -92,18 +93,20 @@ roomRouter.post('/', async (req: AuthenticatedRequest, res) => {
         res.status(400).json({ error: 'Squad não encontrada.' });
         return;
       }
-      if (accessibleSquadIds !== null && !accessibleSquadIds.includes(squadId)) {
-        res.status(403).json({ error: 'Você não pertence a esta squad.' });
+      if (!(await canCreateRoomInSquad(req.userId!, req.organizationId!, squadId))) {
+        res.status(403).json({ error: 'Apenas líderes com cadastro de pessoa vinculado ao login podem criar retrospectivas nesta squad.' });
         return;
       }
     } else {
       const squads = await listSquads(req.organizationId!, req.userId!);
-      squadId =
-        accessibleSquadIds === null
-          ? squads[0]?.id
-          : squads.find((squad) => accessibleSquadIds.includes(squad.id))?.id;
+      squadId = squads.find((squad) => squad.can_create_room)?.id;
       if (!squadId) {
-        res.status(403).json({ error: 'Você ainda não pertence a nenhuma squad desta organização.' });
+        const hasAnyLink = squads.some((squad) => squad.my_role);
+        res.status(403).json({
+          error: hasAnyLink
+            ? 'Você pode participar das retrospectivas das suas squads, mas criar salas exige liderança com cadastro de pessoa vinculado ao login.'
+            : 'Você ainda não pertence a nenhuma squad desta organização.',
+        });
         return;
       }
     }

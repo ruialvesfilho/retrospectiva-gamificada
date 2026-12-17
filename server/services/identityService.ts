@@ -57,6 +57,10 @@ export interface SquadRecord {
     updated_at: string;
     // Papel do ator que listou as squads (preenchido apenas por listSquads).
     my_role?: SquadRole | null;
+    // Ficha de pessoa ativa vinculada ao login do ator (apenas listSquads).
+    has_linked_person?: boolean;
+    // Ator pode criar retrospectiva nesta squad (apenas listSquads).
+    can_create_room?: boolean;
 }
 
 const SQUAD_COLUMNS = 'id, organization_id, tribe_id, name, mission, status, created_at, updated_at';
@@ -579,6 +583,44 @@ export async function listAccessibleSquadIds(
     return rows.map((row) => row.squad_id);
 }
 
+/** Squad de entrada automática no primeiro login por domínio (nome exacto). */
+export const AUTO_JOIN_SQUAD_NAME = 'Tribo Comercial';
+
+/** Existe ficha de pessoa ativa vinculada ao login do usuário na organização? */
+export async function hasLinkedActivePerson(
+    userId: string,
+    organizationId: string,
+    db?: string,
+): Promise<boolean> {
+    const row = await queryOne<{ found: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM persons
+                        WHERE user_id = $1 AND organization_id = $2 AND status = 'active') AS found`,
+        [userId, organizationId],
+        db,
+    );
+    return row?.found ?? false;
+}
+
+/**
+ * Pode criar sala de retrospectiva na squad? Owner/admin da organização
+ * mantêm o poder em qualquer squad; os demais precisam ser lead da squad
+ * E ter ficha de pessoa ativa vinculada ao login. Participar (member)
+ * continua dependendo apenas do vínculo ativo em squad_members.
+ */
+export async function canCreateRoomInSquad(
+    userId: string,
+    organizationId: string,
+    squadId: string,
+    db?: string,
+): Promise<boolean> {
+    const context = await resolveOrganizationContext(userId, organizationId, db);
+    if (!context) return false;
+    if (canAdminOrganization(context.role)) return true;
+    const squadRole = await getSquadRole(organizationId, squadId, userId, db);
+    if (squadRole !== 'lead') return false;
+    return hasLinkedActivePerson(userId, organizationId, db);
+}
+
 export async function createSquad(
     input: {
         organizationId: string;
@@ -617,9 +659,11 @@ export async function listSquads(
 ): Promise<SquadRecord[]> {
     const context = await resolveOrganizationContext(userId, organizationId, db);
     if (!context) throw new TenancyError('Organização não encontrada.', 404);
-    return queryAll<SquadRecord>(
+    const rows = await queryAll<SquadRecord>(
         `SELECT s.id, s.organization_id, s.tribe_id, s.name, s.mission, s.status, s.created_at, s.updated_at,
-                sm.squad_role AS my_role
+                sm.squad_role AS my_role,
+                EXISTS (SELECT 1 FROM persons p
+                        WHERE p.user_id = $2 AND p.organization_id = s.organization_id AND p.status = 'active') AS has_linked_person
          FROM squads s
          LEFT JOIN squad_members sm
            ON sm.squad_id = s.id AND sm.organization_id = s.organization_id
@@ -629,6 +673,11 @@ export async function listSquads(
         [organizationId, userId],
         db,
     );
+    const orgAdmin = canAdminOrganization(context.role);
+    return rows.map((row) => ({
+        ...row,
+        can_create_room: orgAdmin || (row.my_role === 'lead' && row.has_linked_person === true),
+    }));
 }
 
 export async function renameSquad(
@@ -1290,9 +1339,12 @@ export async function renameOrganization(
 
 /**
  * Concede membership `member` nas organizações ativas que declaram o domínio
- * do e-mail verificado do usuário. Idempotente e sem atribuir squad; quem já
- * é membro (qualquer papel) ou já foi removido (left_at) não é alterado.
- * Retorna os IDs das organizações recém-concedidas.
+ * do e-mail verificado do usuário e vincula como `member` à squad padrão de
+ * entrada (AUTO_JOIN_SQUAD_NAME), quando ela existe ativa — o vínculo dá
+ * participação em salas da squad, mas a criação de salas segue restrita a
+ * líderes com pessoa vinculada (ver canCreateRoomInSquad). Idempotente;
+ * quem já é membro (qualquer papel) ou já foi removido (left_at) não é
+ * alterado. Retorna os IDs das organizações recém-concedidas.
  */
 export async function ensureDomainOrganizationMemberships(
     userId: string,
@@ -1318,6 +1370,26 @@ export async function ensureDomainOrganizationMemberships(
             db,
         );
         if (inserted) joined.push(organization.id);
+    }
+    // Auto-vínculo de entrada: member na squad padrão de cada organização do
+    // domínio (idempotente; não promove lead existente nem revive quem saiu).
+    for (const organization of organizations) {
+        const squad = await queryOne<{ id: string }>(
+            `SELECT id FROM squads
+             WHERE organization_id = $1 AND name = $2 AND status = 'active'
+             ORDER BY created_at ASC LIMIT 1`,
+            [organization.id, AUTO_JOIN_SQUAD_NAME],
+            db,
+        );
+        if (squad) {
+            await execute(
+                `INSERT INTO squad_members (id, organization_id, squad_id, user_id, squad_role)
+                 VALUES ($1, $2, $3, $4, 'member')
+                 ON CONFLICT (squad_id, user_id) DO NOTHING`,
+                [`memb_squad_${crypto.randomUUID()}`, organization.id, squad.id, userId],
+                db,
+            );
+        }
     }
     return joined;
 }
@@ -1380,6 +1452,20 @@ export async function ensureDevBootstrap(
         [`memb_squad_${crypto.randomUUID()}`, organization.id, squad!.id, userId],
         db,
     );
+
+    // Dev (mock): ficha de pessoa ativa vinculada ao login, para exercitar
+    // localmente a mesma regra de criação de salas da produção
+    // (lead + pessoa vinculada).
+    const devUser = await getUserById(userId, db);
+    if (devUser) {
+        await execute(
+            `INSERT INTO persons (id, organization_id, squad_id, user_id, name, email, job_title, status)
+             VALUES ($1, $2, $3, $4, $5, $6, 'Mock dev', 'active')
+             ON CONFLICT (organization_id, email) DO NOTHING`,
+            [`person_${crypto.randomUUID()}`, organization.id, squad!.id, userId, devUser.name, devUser.email],
+            db,
+        );
+    }
 
     return { organizationId: organization!.id, squadId: squad!.id };
 }

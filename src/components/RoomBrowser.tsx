@@ -114,6 +114,11 @@ export function RoomBrowser({
     setPreviousRoomId('');
   }, [organizationId, squadId]);
 
+  const creatableSquads = squads.filter((squad) => squad.can_create_room);
+  const createSquadId =
+    (squads.find((squad) => squad.id === squadId)?.can_create_room ? squadId : creatableSquads[0]?.id) ?? null;
+  const createSquadName = squads.find((squad) => squad.id === createSquadId)?.name;
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -139,7 +144,7 @@ export function RoomBrowser({
           theme,
           previousRoomId: previousRoomId || null,
           maxVotesPerUser,
-          squadId: squadId || undefined,
+          squadId: createSquadId || undefined,
         }),
       });
       const data = (await res.json()) as { room?: { id: string }; error?: string };
@@ -342,11 +347,21 @@ export function RoomBrowser({
               </p>
             </div>
 
-            {squads.length === 0 ? (
+            {!createSquadId ? (
               <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-                Você ainda não está vinculado a nenhuma squad desta organização, por isso não
-                consegue criar retrospectivas. Peça para um líder da sua squad ou para um
-                administrador vincular você a uma squad.
+                {squads.length === 0 ? (
+                  <>
+                    Você ainda não está vinculado a nenhuma squad desta organização, por isso não
+                    consegue criar retrospectivas. Peça para um líder da sua squad ou para um
+                    administrador vincular você a uma squad.
+                  </>
+                ) : (
+                  <>
+                    Você participa das retrospectivas das suas squads, mas não pode criar salas:
+                    a criação exige liderança da squad com cadastro de pessoa vinculado ao seu
+                    login. Peça a um líder da sua squad ou a um administrador.
+                  </>
+                )}
               </div>
             ) : (
               <form onSubmit={handleCreate} className="space-y-4">
@@ -446,6 +461,13 @@ export function RoomBrowser({
                       ))}
                     </select>
                   </div>
+                )}
+
+                {createSquadId && squadId && createSquadId !== squadId && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    A nova retrospectiva será criada na squad <strong>{createSquadName}</strong>, onde
+                    você é líder com cadastro vinculado.
+                  </p>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
