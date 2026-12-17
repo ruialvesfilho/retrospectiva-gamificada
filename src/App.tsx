@@ -523,8 +523,8 @@ export default function App() {
                     aria-current={effectiveView === item.id ? 'page' : undefined}
                     onClick={() => setMainView(item.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${effectiveView === item.id
-                        ? 'bg-violet-600 text-white'
-                        : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                      ? 'bg-violet-600 text-white'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
                       }`}
                   >
                     {item.icon}
@@ -543,6 +543,7 @@ export default function App() {
                 tribes={tribes}
                 onContextChanged={() => setContextVersion((v) => v + 1)}
                 onClose={() => setMainView('retrospectives')}
+                onSelectOrganization={handleSelectOrganization}
               />
             </main>
           ) : effectiveView === 'teams' && canManageTeams && organizationId ? (
