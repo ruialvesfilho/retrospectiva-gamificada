@@ -16,9 +16,13 @@ const {
     findOrCreateUserForLogin,
 } = await import('./identityService.ts');
 const {
+    createPersonPoint,
     createPersonSkill,
+    deletePersonPoint,
     deletePersonSkill,
+    listPersonPoints,
     listPersonSkills,
+    updatePersonPoint,
     updatePersonSkill,
 } = await import('./personDevelopmentService.ts');
 
@@ -428,4 +432,181 @@ test('perfil fase2: excluir a ficha apaga também as Soft Skills', async () => {
         db,
     );
     assert.equal(remaining?.c, 0);
+});
+
+// --- Fase 3: Pontos +/− --------------------------------------------------------
+
+test('perfil fase3: CRUD de pontos dos dois tipos, mover de coluna e duplicidade por tipo', async () => {
+    const db = await makeTestDb();
+    const { owner, org, person } = await seed(db);
+
+    const estudioso = await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'strength', title: 'Estudioso',
+    }, db);
+    assert.equal(estudioso.kind, 'strength');
+    assert.equal(estudioso.title, 'Estudioso');
+
+    const prolixo = await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'attention', title: 'Prolixo',
+    }, db);
+    assert.equal(prolixo.kind, 'attention');
+
+    // Todos e por tipo; skills permanecem separadas.
+    assert.equal((await listPersonPoints(org.id, person.id, owner.id, undefined, db)).length, 2);
+    assert.deepEqual(
+        (await listPersonPoints(org.id, person.id, owner.id, 'strength', db)).map((s) => s.title),
+        ['Estudioso'],
+    );
+    assert.deepEqual(
+        (await listPersonPoints(org.id, person.id, owner.id, 'attention', db)).map((s) => s.title),
+        ['Prolixo'],
+    );
+    assert.deepEqual(await listPersonSkills(org.id, person.id, owner.id, 'hard', db), []);
+
+    // Editar movendo de coluna: sai de strength e entra em attention.
+    const moved = await updatePersonPoint({
+        organizationId: org.id, personId: person.id, pointId: estudioso.id,
+        actorUserId: owner.id, kind: 'attention',
+    }, db);
+    assert.equal(moved.kind, 'attention');
+    assert.deepEqual(await listPersonPoints(org.id, person.id, owner.id, 'strength', db), []);
+    assert.deepEqual(
+        (await listPersonPoints(org.id, person.id, owner.id, 'attention', db)).map((s) => s.title),
+        ['Estudioso', 'Prolixo'],
+    );
+
+    const renamed = await updatePersonPoint({
+        organizationId: org.id, personId: person.id, pointId: prolixo.id,
+        actorUserId: owner.id, title: 'Prolixo demais',
+    }, db);
+    assert.equal(renamed.title, 'Prolixo demais');
+
+    // Duplicidade dentro do mesmo tipo (ignorando caixa/espaços): 409.
+    await assert.rejects(
+        createPersonPoint({
+            organizationId: org.id, personId: person.id, actorUserId: owner.id,
+            kind: 'attention', title: ' estudioso ',
+        }, db),
+        rejectsWithStatus(409),
+    );
+
+    // O mesmo título pode existir nos dois tipos.
+    const intensoAttention = await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'attention', title: 'Intenso',
+    }, db);
+    assert.equal(intensoAttention.kind, 'attention');
+    const intensoStrength = await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'strength', title: 'intenso',
+    }, db);
+    assert.equal(intensoStrength.kind, 'strength');
+
+    // Validações: tipo inválido, título vazio e ponto inexistente.
+    await assert.rejects(
+        createPersonPoint({
+            organizationId: org.id, personId: person.id, actorUserId: owner.id,
+            kind: 'medium' as 'strength', title: 'Teste',
+        }, db),
+        rejectsWithStatus(400),
+    );
+    await assert.rejects(
+        createPersonPoint({
+            organizationId: org.id, personId: person.id, actorUserId: owner.id,
+            kind: 'strength', title: '   ',
+        }, db),
+        rejectsWithStatus(400),
+    );
+    await assert.rejects(
+        updatePersonPoint({
+            organizationId: org.id, personId: person.id, pointId: 'point_inexistente',
+            actorUserId: owner.id, title: 'Novo',
+        }, db),
+        rejectsWithStatus(404),
+    );
+
+    await deletePersonPoint(org.id, person.id, prolixo.id, owner.id, db);
+    assert.equal((await listPersonPoints(org.id, person.id, owner.id, undefined, db)).length, 3);
+    await assert.rejects(
+        deletePersonPoint(org.id, person.id, prolixo.id, owner.id, db),
+        rejectsWithStatus(404),
+    );
+});
+
+test('perfil fase3: autorização dos pontos segue a mesma regra do perfil', async () => {
+    const db = await makeTestDb();
+    const { owner, leadA, leadB, plain, outsider, org, person } = await seed(db);
+
+    const point = await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: leadA.id,
+        kind: 'strength', title: 'Curioso',
+    }, db);
+    assert.equal((await listPersonPoints(org.id, person.id, owner.id, undefined, db)).length, 1);
+
+    await assert.rejects(listPersonPoints(org.id, person.id, leadB.id, undefined, db), rejectsWithStatus(403));
+    await assert.rejects(
+        createPersonPoint({
+            organizationId: org.id, personId: person.id, actorUserId: leadB.id,
+            kind: 'attention', title: 'Atrasado',
+        }, db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(
+        updatePersonPoint({
+            organizationId: org.id, personId: person.id, pointId: point.id,
+            actorUserId: leadB.id, title: 'Outro',
+        }, db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(
+        deletePersonPoint(org.id, person.id, point.id, leadB.id, db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(listPersonPoints(org.id, person.id, plain.id, undefined, db), rejectsWithStatus(403));
+    await assert.rejects(listPersonPoints(org.id, person.id, outsider.id, undefined, db), rejectsWithStatus(403));
+
+    const otherOwner = await createUser('dono3@empresa.com', db);
+    const otherOrg = await createOrganizationWithOwner(
+        { name: 'Org Vizinhos', creatorUserId: otherOwner.id },
+        db,
+    );
+    await assert.rejects(
+        listPersonPoints(otherOrg.id, person.id, otherOwner.id, undefined, db),
+        rejectsWithStatus(404),
+    );
+});
+
+test('perfil fase3: excluir a ficha apaga também os pontos', async () => {
+    const db = await makeTestDb();
+    const { owner, org, squadA, person } = await seed(db);
+
+    await createPersonPoint({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'strength', title: 'Pontual',
+    }, db);
+    await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'hard', name: 'SQL', level: 2,
+    }, db);
+
+    await deletePerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        personId: person.id,
+    }, db);
+    const remainingPoints = await queryOne<{ c: number }>(
+        'SELECT count(*)::int AS c FROM person_points WHERE person_id = $1',
+        [person.id],
+        db,
+    );
+    assert.equal(remainingPoints?.c, 0);
+    const remainingSkills = await queryOne<{ c: number }>(
+        'SELECT count(*)::int AS c FROM person_skills WHERE person_id = $1',
+        [person.id],
+        db,
+    );
+    assert.equal(remainingSkills?.c, 0);
 });

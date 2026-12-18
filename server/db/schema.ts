@@ -191,6 +191,27 @@ export const personSkills = pgTable(
     ],
 );
 
+export const personPoints = pgTable(
+    'person_points',
+    {
+        id: text('id').primaryKey(),
+        organizationId: text('organization_id')
+            .notNull()
+            .references(() => organizations.id, { onDelete: 'cascade' }),
+        personId: text('person_id')
+            .notNull()
+            .references(() => persons.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull().default('strength'), // strength | attention
+        title: text('title').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (t) => [
+        index('person_points_person_idx').on(t.organizationId, t.personId, t.kind),
+        uniqueIndex('person_points_unique_title_idx').on(t.organizationId, t.personId, t.kind, sql`lower(${t.title})`),
+    ],
+);
+
 export const invitations = pgTable(
     'invitations',
     {

@@ -1,5 +1,5 @@
 /**
- * Desenvolvimento individual da Pessoa (perfil) — Fase 1: Hard Skills.
+ * Desenvolvimento individual da Pessoa (perfil) — Skills (Fases 1-2) e Pontos +/− (Fase 3).
  *
  * O perfil pertence à ficha de Pessoa e só pode ser lido/gerido pelo líder
  * da squad da ficha ou por owner/admin da organização. A autorização é
@@ -199,4 +199,165 @@ export async function deletePersonSkill(
         db,
     );
     if (!deleted) throw new TenancyError('Competência não encontrada.', 404);
+}
+
+// --- Pontos +/− (Fase 3): pontos fortes e áreas de atenção ---------------------
+
+export type PersonPointKind = 'strength' | 'attention';
+
+export interface PersonPointRecord {
+    id: string;
+    organization_id: string;
+    person_id: string;
+    kind: PersonPointKind;
+    title: string;
+    created_at: string;
+    updated_at: string;
+}
+
+const POINT_COLUMNS = 'id, organization_id, person_id, kind, title, created_at, updated_at';
+
+function normalizePointKind(value: unknown): PersonPointKind {
+    const clean = String(value ?? 'strength').trim().toLowerCase();
+    if (clean === 'strength' || clean === 'attention') return clean;
+    throw new TenancyError('Tipo de ponto inválido: informe strength (ponto forte) ou attention (área de atenção).', 400);
+}
+
+function normalizePointTitle(value: unknown): string {
+    const clean = String(value ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (!clean) throw new TenancyError('Informe o título do ponto.', 400);
+    return clean;
+}
+
+function translatePointUniqueViolation(err: unknown): never {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === '23505') {
+        throw new TenancyError('Você já cadastrou um ponto com esse nome para esta pessoa neste tipo.', 409);
+    }
+    throw err;
+}
+
+export async function listPersonPoints(
+    organizationId: string,
+    personId: string,
+    actorUserId: string,
+    kind?: PersonPointKind,
+    db?: string,
+): Promise<PersonPointRecord[]> {
+    await assertCanManagePerson(organizationId, personId, actorUserId, db);
+    if (kind !== undefined && kind !== null && String(kind).trim() !== '') {
+        return queryAll<PersonPointRecord>(
+            `SELECT ${POINT_COLUMNS} FROM person_points
+             WHERE organization_id = $1 AND person_id = $2 AND kind = $3
+             ORDER BY lower(title) ASC`,
+            [organizationId, personId, normalizePointKind(kind)],
+            db,
+        );
+    }
+    return queryAll<PersonPointRecord>(
+        `SELECT ${POINT_COLUMNS} FROM person_points
+         WHERE organization_id = $1 AND person_id = $2
+         ORDER BY kind ASC, lower(title) ASC`,
+        [organizationId, personId],
+        db,
+    );
+}
+
+export interface CreatePersonPointInput {
+    organizationId: string;
+    personId: string;
+    actorUserId: string;
+    kind?: PersonPointKind;
+    title: string;
+}
+
+export async function createPersonPoint(
+    input: CreatePersonPointInput,
+    db?: string,
+): Promise<PersonPointRecord> {
+    await assertCanManagePerson(input.organizationId, input.personId, input.actorUserId, db);
+    let point: PersonPointRecord | undefined;
+    try {
+        point = await queryOne<PersonPointRecord>(
+            `INSERT INTO person_points (id, organization_id, person_id, kind, title)
+             VALUES ($1, $2, $3, $4, $5) RETURNING ${POINT_COLUMNS}`,
+            [
+                `point_${crypto.randomUUID()}`,
+                input.organizationId,
+                input.personId,
+                normalizePointKind(input.kind),
+                normalizePointTitle(input.title),
+            ],
+            db,
+        );
+    } catch (err) {
+        translatePointUniqueViolation(err);
+    }
+    if (!point) throw new TenancyError('Não foi possível cadastrar o ponto.', 500);
+    return point;
+}
+
+export interface UpdatePersonPointInput {
+    organizationId: string;
+    personId: string;
+    pointId: string;
+    actorUserId: string;
+    kind?: PersonPointKind;
+    title?: string;
+}
+
+export async function updatePersonPoint(
+    input: UpdatePersonPointInput,
+    db?: string,
+): Promise<PersonPointRecord> {
+    await assertCanManagePerson(input.organizationId, input.personId, input.actorUserId, db);
+    const existing = await queryOne<PersonPointRecord>(
+        `SELECT ${POINT_COLUMNS} FROM person_points
+         WHERE id = $1 AND organization_id = $2 AND person_id = $3`,
+        [input.pointId, input.organizationId, input.personId],
+        db,
+    );
+    if (!existing) throw new TenancyError('Ponto não encontrado.', 404);
+
+    const sets: string[] = ['updated_at = now()'];
+    const params: unknown[] = [input.pointId, input.organizationId, input.personId];
+    const push = (column: string, value: unknown) => {
+        params.push(value);
+        sets.push(`${column} = $${params.length}`);
+    };
+    if (input.title !== undefined) push('title', normalizePointTitle(input.title));
+    if (input.kind !== undefined) push('kind', normalizePointKind(input.kind));
+
+    let point: PersonPointRecord | undefined;
+    try {
+        point = await queryOne<PersonPointRecord>(
+            `UPDATE person_points SET ${sets.join(', ')}
+             WHERE id = $1 AND organization_id = $2 AND person_id = $3
+             RETURNING ${POINT_COLUMNS}`,
+            params,
+            db,
+        );
+    } catch (err) {
+        translatePointUniqueViolation(err);
+    }
+    if (!point) throw new TenancyError('Ponto não encontrado.', 404);
+    return point;
+}
+
+export async function deletePersonPoint(
+    organizationId: string,
+    personId: string,
+    pointId: string,
+    actorUserId: string,
+    db?: string,
+): Promise<void> {
+    await assertCanManagePerson(organizationId, personId, actorUserId, db);
+    const deleted = await queryOne<{ id: string }>(
+        `DELETE FROM person_points
+         WHERE id = $1 AND organization_id = $2 AND person_id = $3
+         RETURNING id`,
+        [pointId, organizationId, personId],
+        db,
+    );
+    if (!deleted) throw new TenancyError('Ponto não encontrado.', 404);
 }

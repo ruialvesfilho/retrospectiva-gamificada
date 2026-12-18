@@ -40,6 +40,10 @@ import {
     createPersonSkill,
     deletePersonSkill,
     listPersonSkills,
+    createPersonPoint,
+    deletePersonPoint,
+    listPersonPoints,
+    updatePersonPoint,
     updatePersonSkill,
 } from '../services/personDevelopmentService.ts';
 import { sendInvitationEmail } from '../services/mailService.ts';
@@ -548,6 +552,15 @@ function skillKindFromQuery(value: unknown): 'hard' | 'soft' {
     return (typeof value === 'string' && value ? value : 'hard') as 'hard' | 'soft';
 }
 
+interface PointBody {
+    title?: string;
+    kind?: string;
+}
+
+function pointKindFromValue(value: unknown): 'strength' | 'attention' {
+    return (typeof value === 'string' && value ? value : 'strength') as 'strength' | 'attention';
+}
+
 organizationRouter.get(
     '/:organizationId/persons/:personId/skills',
     requireAuth,
@@ -628,6 +641,90 @@ organizationRouter.delete(
             res.status(204).end();
         } catch (err) {
             handleError(res, err, 'Não foi possível remover a competência.');
+        }
+    },
+);
+
+organizationRouter.get(
+    '/:organizationId/persons/:personId/points',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const kind = typeof req.query.kind === 'string' && req.query.kind
+                ? (req.query.kind as 'strength' | 'attention')
+                : undefined;
+            const points = await listPersonPoints(
+                req.organizationId!,
+                String(req.params.personId),
+                req.userId!,
+                kind,
+            );
+            res.json({ points });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar os pontos da pessoa.');
+        }
+    },
+);
+
+organizationRouter.post(
+    '/:organizationId/persons/:personId/points',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as PointBody;
+            const point = await createPersonPoint({
+                organizationId: req.organizationId!,
+                personId: String(req.params.personId),
+                actorUserId: req.userId!,
+                kind: pointKindFromValue(body.kind),
+                title: String(body.title ?? ''),
+            });
+            res.status(201).json({ point });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível cadastrar o ponto.');
+        }
+    },
+);
+
+organizationRouter.patch(
+    '/:organizationId/persons/:personId/points/:pointId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as PointBody;
+            const point = await updatePersonPoint({
+                organizationId: req.organizationId!,
+                personId: String(req.params.personId),
+                pointId: String(req.params.pointId),
+                actorUserId: req.userId!,
+                kind: body.kind !== undefined ? pointKindFromValue(body.kind) : undefined,
+                title: body.title,
+            });
+            res.json({ point });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível atualizar o ponto.');
+        }
+    },
+);
+
+organizationRouter.delete(
+    '/:organizationId/persons/:personId/points/:pointId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            await deletePersonPoint(
+                req.organizationId!,
+                String(req.params.personId),
+                String(req.params.pointId),
+                req.userId!,
+            );
+            res.status(204).end();
+        } catch (err) {
+            handleError(res, err, 'Não foi possível remover o ponto.');
         }
     },
 );
