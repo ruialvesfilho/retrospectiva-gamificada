@@ -517,8 +517,8 @@ export function OrgAdminPanel({
                 memberOnly: null,
                 linked,
                 hasPersonElsewhere,
-                unlinkedAccess: Boolean(access && !linked && !hasPersonElsewhere),
-                noAccess: Boolean(linked && !access),
+                unlinkedAccess: Boolean(!linked && !hasPersonElsewhere),
+                noAccess: Boolean(!access),
             };
         });
         const memberOnlyRows: UnifiedRow[] = memberList
