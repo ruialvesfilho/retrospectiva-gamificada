@@ -19,4 +19,4 @@
 
 - [x] 4.1 `npm run lint` limpo, suíte completa verde (inclui a extensão da suíte do perfil) e `npm run build` OK
 - [x] 4.2 Regressão manual no dev: adicionar ponto forte e área de atenção com contadores, mover de coluna pela edição, remover com confirmação, duplicidade rejeitada no modal, skills intactas, abas futuras seguem "em breve", voltar preservando o contexto da Gestão de Times; limpar dados de teste ao final
-- [ ] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando o delta de `person-development`
+- [x] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando o delta de `person-development`
