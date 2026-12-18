@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Eye, Pencil, Plus, Search, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Check, ChevronDown, Compass, Eye, Pencil, Plus, Search, Trash2, UserCheck, UserX } from 'lucide-react';
 import type { OrgMemberSummary, PersonSummary, SquadMemberAdminSummary, SquadSummary } from './OrgAdminPanel';
 import { IntegranteFormModal, SENIORITY_LABEL } from './IntegranteFormModal';
 import { SquadIntelligence } from './SquadIntelligence';
@@ -305,11 +305,8 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onVi
 
             {/* Cabeçalho */}
             <div className="flex flex-wrap items-start gap-3 p-5 pb-3">
-                <div className="min-w-0 max-w-xl">
+                <div className="min-w-0">
                     <h1 className="text-base font-bold text-zinc-900 dark:text-zinc-50">Gestão de times</h1>
-                    <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                        {selectedSquad?.mission || 'Sem missão cadastrada — defina em Organização → Squads.'}
-                    </p>
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                     <span className="relative">
@@ -361,6 +358,33 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onVi
                     >
                         <Plus size={14} /> Adicionar integrante
                     </button>
+                </div>
+            </div>
+
+            {/* Missão da squad em destaque */}
+            <div
+                className={`mx-5 mb-3 flex items-start gap-3 rounded-xl border px-4 py-3 ${selectedSquad?.mission
+                    ? 'border-violet-500/20 bg-violet-500/[0.05]'
+                    : 'border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-950/60'}`}
+            >
+                <span
+                    aria-hidden="true"
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${selectedSquad?.mission
+                        ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                        : 'bg-zinc-500/10 text-zinc-400 dark:text-zinc-500'}`}
+                >
+                    <Compass size={16} />
+                </span>
+                <div className="min-w-0">
+                    <p className={`text-[10px] font-bold uppercase tracking-wide ${selectedSquad?.mission ? 'text-violet-600 dark:text-violet-300' : 'text-zinc-400 dark:text-zinc-500'}`}>
+                        Missão da squad
+                    </p>
+                    <p className={selectedSquad?.mission
+                        ? 'mt-0.5 max-w-3xl text-sm font-medium text-zinc-800 dark:text-zinc-100'
+                        : 'mt-0.5 text-sm text-zinc-500 dark:text-zinc-400'}
+                    >
+                        {selectedSquad?.mission || 'Missão não definida — defina em Organização → Squads.'}
+                    </p>
                 </div>
             </div>
 
