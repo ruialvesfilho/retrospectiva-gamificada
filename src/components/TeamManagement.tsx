@@ -565,7 +565,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                                                         )}
                                                     </div>
                                                 </div>
-</div>
+                                            </div>
 
                                             <p className="text-xs text-zinc-600 dark:text-zinc-300">
                                                 {metaParts.length > 0 ? metaParts.join(' · ') : 'Sem detalhes de senioridade/crachá'}

@@ -67,11 +67,11 @@ When mail delivery is configured, creating an invitation SHALL send an e-mail to
 
 ### Requirement: Domain-declared organization entry
 
-An organization that declares allowed e-mail domains SHALL grant `member` access automatically to a person who authenticates with a verified e-mail whose domain is declared, without requiring an invitation and without assigning any squad. Organizations without declared domains SHALL NOT grant automatic access.
+An organization that declares allowed e-mail domains SHALL grant `member` access automatically to a person who authenticates with a verified e-mail whose domain is declared, without requiring an invitation. When the organization has an active squad named `Tribo Comercial`, the person SHALL also be linked automatically as a plain `member` of that squad — idempotently, without overriding an existing squad role or reviving a removed squad link. Organizations without declared domains SHALL NOT grant automatic access.
 
 #### Scenario: Declared-domain user joins on first sign-in
 - **WHEN** a person signs in with a verified e-mail whose domain is declared by an active organization and they are not a member
-- **THEN** the system creates/restores their membership as `member` in that organization and they can immediately use it
+- **THEN** the system creates/restores their membership as `member` in that organization, links them as a plain member of the active squad named `Tribo Comercial` when such squad exists, and they can immediately use it
 
 #### Scenario: Undeclared domain remains invite-only
 - **WHEN** a person signs in with a domain that no organization declares (or the organization's declared domains do not include it)

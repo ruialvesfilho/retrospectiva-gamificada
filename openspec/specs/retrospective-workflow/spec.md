@@ -199,10 +199,10 @@ The room list SHALL display, for every listed room, the facilitator of that room
 - **THEN** the facilitator of every listed room is identifiable directly from the list
 
 ### Requirement: Rooms belong to an organization and a squad
-Every retrospective room SHALL belong to exactly one squad within exactly one organization. Room creation SHALL require an explicit squad/(organization) context the creator is authorized for, and room history, linking, and realtime channels SHALL be scoped to that squad and organization.
+Every retrospective room SHALL belong to exactly one squad within exactly one organization. Room creation SHALL require an explicit squad/(organization) context the creator is authorized for, and room history, linking, and realtime channels SHALL be scoped to that squad and organization. Only organization owners/admins, or users who lead the target squad AND have an active Pessoa record linked to their account in the organization, SHALL be able to create rooms; other squad members SHALL NOT create rooms (they may still view and join rooms of squads they belong to).
 
 #### Scenario: Facilitator creates a room for their squad
-- **WHEN** a squad lead or authorized member creates a retrospective selecting one of their squads
+- **WHEN** an organization owner/admin, or a squad lead with an active linked Pessoa record, creates a retrospective selecting the squad they lead (owners/admins may select any squad)
 - **THEN** the room is stored under that squad and organization and appears only in that context's history
 
 #### Scenario: Room from another squad is not accessible
