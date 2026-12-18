@@ -20,4 +20,4 @@
 
 - [x] 4.1 `npm run lint` limpo, suíte completa verde (inclui a nova suíte) e `npm run build` OK
 - [x] 4.2 Regressão manual no dev: abrir perfil pelo card (líder da squad), CRUD de Hard Skills com contadores, abas futuras "em breve" não editáveis, voltar preservando o contexto; usuário sem permissão não acessa (👁/API negados); modal criar/editar integrante continua funcionando na Gestão de Times e na Organização
-- [ ] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando `person-development` e o delta de `team-management`
+- [x] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando `person-development` e o delta de `team-management`
