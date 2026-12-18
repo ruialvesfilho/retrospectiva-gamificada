@@ -168,6 +168,29 @@ export const persons = pgTable(
     ],
 );
 
+
+export const personSkills = pgTable(
+    'person_skills',
+    {
+        id: text('id').primaryKey(),
+        organizationId: text('organization_id')
+            .notNull()
+            .references(() => organizations.id, { onDelete: 'cascade' }),
+        personId: text('person_id')
+            .notNull()
+            .references(() => persons.id, { onDelete: 'cascade' }),
+        kind: text('kind').notNull().default('hard'), // hard | soft
+        name: text('name').notNull(),
+        level: integer('level').notNull(), // 1 | 2 | 3
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (t) => [
+        index('person_skills_person_idx').on(t.organizationId, t.personId, t.kind),
+        uniqueIndex('person_skills_unique_name_idx').on(t.organizationId, t.personId, t.kind, sql`lower(${t.name})`),
+    ],
+);
+
 export const invitations = pgTable(
     'invitations',
     {

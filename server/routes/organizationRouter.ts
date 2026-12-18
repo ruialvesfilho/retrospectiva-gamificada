@@ -36,6 +36,12 @@ import {
     type Seniority,
     type SquadRole,
 } from '../services/identityService.ts';
+import {
+    createPersonSkill,
+    deletePersonSkill,
+    listPersonSkills,
+    updatePersonSkill,
+} from '../services/personDevelopmentService.ts';
 import { sendInvitationEmail } from '../services/mailService.ts';
 import { getOrganizationIntelligence, getSquadIntelligence } from '../services/intelligenceService.ts';
 
@@ -528,6 +534,91 @@ organizationRouter.delete(
             res.status(204).end();
         } catch (err) {
             handleError(res, err, 'Não foi possível excluir a pessoa.');
+        }
+    },
+);
+
+interface SkillBody {
+    name?: string;
+    level?: number;
+}
+
+organizationRouter.get(
+    '/:organizationId/persons/:personId/skills',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const skills = await listPersonSkills(
+                req.organizationId!,
+                String(req.params.personId),
+                req.userId!,
+            );
+            res.json({ skills });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível listar as competências da pessoa.');
+        }
+    },
+);
+
+organizationRouter.post(
+    '/:organizationId/persons/:personId/skills',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as SkillBody;
+            const skill = await createPersonSkill({
+                organizationId: req.organizationId!,
+                personId: String(req.params.personId),
+                actorUserId: req.userId!,
+                name: String(body.name ?? ''),
+                level: Number(body.level),
+            });
+            res.status(201).json({ skill });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível cadastrar a competência.');
+        }
+    },
+);
+
+organizationRouter.patch(
+    '/:organizationId/persons/:personId/skills/:skillId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            const body = (req.body ?? {}) as SkillBody;
+            const skill = await updatePersonSkill({
+                organizationId: req.organizationId!,
+                personId: String(req.params.personId),
+                skillId: String(req.params.skillId),
+                actorUserId: req.userId!,
+                name: body.name,
+                level: body.level !== undefined ? Number(body.level) : undefined,
+            });
+            res.json({ skill });
+        } catch (err) {
+            handleError(res, err, 'Não foi possível atualizar a competência.');
+        }
+    },
+);
+
+organizationRouter.delete(
+    '/:organizationId/persons/:personId/skills/:skillId',
+    requireAuth,
+    requireOrganizationContext,
+    async (req: AuthenticatedRequest, res) => {
+        try {
+            await deletePersonSkill(
+                req.organizationId!,
+                String(req.params.personId),
+                String(req.params.skillId),
+                req.userId!,
+            );
+            res.status(204).end();
+        } catch (err) {
+            handleError(res, err, 'Não foi possível remover a competência.');
         }
     },
 );

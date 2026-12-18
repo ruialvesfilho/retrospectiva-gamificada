@@ -10,6 +10,8 @@ import { LobbyStage } from './components/LobbyStage';
 import { RoomBrowser } from './components/RoomBrowser';
 import { OrgAdminPanel } from './components/OrgAdminPanel';
 import { TeamManagement } from './components/TeamManagement';
+import { PersonProfile } from './components/PersonProfile';
+import type { PersonSummary } from './components/OrgAdminPanel';
 import { Building2, LayoutGrid, Users } from 'lucide-react';
 import type { OrgSummary, SquadSummary, TribeSummary } from './components/OrgAdminPanel';
 import { StageStepper } from './components/StageStepper';
@@ -62,6 +64,7 @@ export default function App() {
   const [squadId, setSquadId] = useState<string | null>(null);
   const [contextVersion, setContextVersion] = useState(0);
   const [mainView, setMainView] = useState<'retrospectives' | 'organization' | 'teams'>('retrospectives');
+  const [viewingPerson, setViewingPerson] = useState<{ person: PersonSummary; squadName: string } | null>(null);
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
     typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('invite'),
   );
@@ -548,12 +551,24 @@ export default function App() {
             </main>
           ) : effectiveView === 'teams' && canManageTeams && organizationId ? (
             <main className="relative z-10 max-w-7xl w-full mx-auto px-6 py-10">
-              <TeamManagement
-                token={token}
-                organizationId={organizationId}
-                squads={squads}
-                isOrgAdmin={isOrgAdmin}
-              />
+              <div className={viewingPerson ? 'hidden' : undefined}>
+                <TeamManagement
+                  token={token}
+                  organizationId={organizationId}
+                  squads={squads}
+                  isOrgAdmin={isOrgAdmin}
+                  onViewPerson={(person, squadName) => setViewingPerson({ person, squadName })}
+                />
+              </div>
+              {viewingPerson && (
+                <PersonProfile
+                  token={token}
+                  organizationId={organizationId}
+                  person={viewingPerson.person}
+                  squadName={viewingPerson.squadName}
+                  onBack={() => setViewingPerson(null)}
+                />
+              )}
             </main>
           ) : (
             <RoomBrowser

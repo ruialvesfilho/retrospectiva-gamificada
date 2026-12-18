@@ -15,6 +15,7 @@ interface TeamManagementProps {
     organizationId: string;
     squads: SquadSummary[];
     isOrgAdmin: boolean;
+    onViewPerson?: (person: PersonSummary, squadName: string) => void;
 }
 
 interface IntegranteRow {
@@ -29,7 +30,6 @@ interface IntegranteRow {
 type ModalState =
     | { mode: 'create'; presetUserId?: string | null }
     | { mode: 'edit'; person: PersonSummary }
-    | { mode: 'view'; person: PersonSummary }
     | null;
 
 function initials(name: string): string {
@@ -46,7 +46,7 @@ function formatDateBr(iso: string | null): string | null {
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 }
 
-export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: TeamManagementProps) {
+export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onViewPerson }: TeamManagementProps) {
     const managedSquads = useMemo(
         () => squads.filter((s) => s.status !== 'archived' && (isOrgAdmin || s.my_role === 'lead')),
         [squads, isOrgAdmin],
@@ -534,7 +534,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                                                     )}
                                                     <div className="absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1.5 opacity-100 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 lg:pointer-events-none lg:opacity-0 lg:group-hover:pointer-events-auto lg:group-hover:opacity-100">
                                                         {person && (
-                                                            <button type="button" disabled={busy} title="Visualizar Perfil" aria-label={`Visualizar perfil de ${row.name}`} className={hoverActionClass} onClick={() => setModal({ mode: 'view', person })}>
+                                                            <button type="button" disabled={busy} title="Visualizar Perfil" aria-label={`Visualizar perfil de ${row.name}`} className={hoverActionClass} onClick={() => onViewPerson?.(person, selectedSquad?.name ?? '')}>
                                                                 <Eye size={15} />
                                                             </button>
                                                         )}
@@ -617,7 +617,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                     squadId={selectedSquad.id}
                     squadName={selectedSquad.name}
                     mode={modal.mode}
-                    initialPerson={modal.mode === 'edit' || modal.mode === 'view' ? modal.person : null}
+                    initialPerson={modal.mode === 'edit' ? modal.person : null}
                     presetUserId={modal.mode === 'create' ? modal.presetUserId ?? null : null}
                     members={orgMembers}
                     linkedUserIds={persons.flatMap((p) => (p.user_id ? [p.user_id] : []))}
