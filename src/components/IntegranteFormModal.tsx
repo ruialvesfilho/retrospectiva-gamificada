@@ -36,7 +36,7 @@ interface IntegranteFormModalProps {
     organizationId: string;
     squadId: string;
     squadName: string;
-    mode: 'create' | 'edit';
+    mode: 'create' | 'edit' | 'view';
     initialPerson?: PersonSummary | null;
     presetUserId?: string | null;
     members: OrgMemberSummary[];
@@ -58,6 +58,7 @@ export function IntegranteFormModal({
     onClose,
     onSaved,
 }: IntegranteFormModalProps) {
+    const readOnly = mode === 'view';
     const [name, setName] = useState(initialPerson?.name ?? '');
     const [email, setEmail] = useState(initialPerson?.email ?? '');
     const [jobTitle, setJobTitle] = useState(initialPerson?.job_title ?? '');
@@ -115,6 +116,7 @@ export function IntegranteFormModal({
     );
 
     const save = async () => {
+        if (readOnly) return;
         setBusy(true);
         setError(null);
         const payload = {
@@ -172,7 +174,7 @@ export function IntegranteFormModal({
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={mode === 'create' ? 'Cadastrar Integrante' : 'Editar Integrante'}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={mode === 'create' ? 'Cadastrar Integrante' : mode === 'view' ? 'Visualizar Integrante' : 'Editar Integrante'}>
             <button
                 type="button"
                 aria-label="Fechar"
@@ -182,7 +184,7 @@ export function IntegranteFormModal({
             <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-2xl">
                 <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/10">
                     <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-                        {mode === 'create' ? 'Cadastrar Integrante' : 'Editar Integrante'}
+                        {mode === 'create' ? 'Cadastrar Integrante' : mode === 'view' ? 'Visualizar Integrante' : 'Editar Integrante'}
                     </h3>
                     <button
                         type="button"
@@ -204,10 +206,10 @@ export function IntegranteFormModal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <Field label="Nome completo" required>
-                            <input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} placeholder="Nome completo" className={inputClass} />
+                            <input value={name} disabled={busy || readOnly} onChange={(e) => setName(e.target.value)} placeholder="Nome completo" className={inputClass} />
                         </Field>
                         <Field label="E-mail corporativo" required>
-                            <input type="email" value={email} disabled={busy} onChange={(e) => setEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
+                            <input type="email" value={email} disabled={busy || readOnly} onChange={(e) => setEmail(e.target.value)} placeholder="pessoa@empresa.com.br" className={inputClass} />
                         </Field>
                     </div>
 
@@ -216,10 +218,10 @@ export function IntegranteFormModal({
                             <input value={squadName} readOnly disabled className={inputClass} aria-label="Squad de alocação" />
                         </Field>
                         <Field label="Cargo">
-                            <input value={jobTitle} disabled={busy} onChange={(e) => setJobTitle(e.target.value)} placeholder="Ex.: Desenvolvedor, PO" className={inputClass} />
+                            <input value={jobTitle} disabled={busy || readOnly} onChange={(e) => setJobTitle(e.target.value)} placeholder="Ex.: Desenvolvedor, PO" className={inputClass} />
                         </Field>
                         <Field label="Senioridade">
-                            <select value={seniority} disabled={busy} onChange={(e) => setSeniority(e.target.value)} className={inputClass} aria-label="Senioridade">
+                            <select value={seniority} disabled={busy || readOnly} onChange={(e) => setSeniority(e.target.value)} className={inputClass} aria-label="Senioridade">
                                 <option value="">Não informada</option>
                                 <option value="junior">Júnior</option>
                                 <option value="mid">Pleno</option>
@@ -231,13 +233,13 @@ export function IntegranteFormModal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <Field label="ID Crachá">
-                            <input value={badgeId} disabled={busy} onChange={(e) => setBadgeId(e.target.value)} placeholder="Ex.: 123456" className={inputClass} />
+                            <input value={badgeId} disabled={busy || readOnly} onChange={(e) => setBadgeId(e.target.value)} placeholder="Ex.: 123456" className={inputClass} />
                         </Field>
                         <Field label="Data contratação">
-                            <input type="date" value={hireDate} disabled={busy} onChange={(e) => setHireDate(e.target.value)} className={inputClass} aria-label="Data de contratação" />
+                            <input type="date" value={hireDate} disabled={busy || readOnly} onChange={(e) => setHireDate(e.target.value)} className={inputClass} aria-label="Data de contratação" />
                         </Field>
                         <Field label="Status operacional">
-                            <select value={status} disabled={busy} onChange={(e) => setStatus(e.target.value)} className={inputClass} aria-label="Status operacional">
+                            <select value={status} disabled={busy || readOnly} onChange={(e) => setStatus(e.target.value)} className={inputClass} aria-label="Status operacional">
                                 {PERSON_STATUS_OPTIONS.map((opt) => (
                                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                                 ))}
@@ -246,7 +248,7 @@ export function IntegranteFormModal({
                     </div>
 
                     <Field label="Stack principal (separe por vírgula)">
-                        <input value={primaryStack} disabled={busy} onChange={(e) => setPrimaryStack(e.target.value)} placeholder="Ex.: PostgreSQL, React, TypeScript" className={inputClass} />
+                        <input value={primaryStack} disabled={busy || readOnly} onChange={(e) => setPrimaryStack(e.target.value)} placeholder="Ex.: PostgreSQL, React, TypeScript" className={inputClass} />
                     </Field>
 
                     <Field label="Vincular conta existente">
@@ -266,7 +268,7 @@ export function IntegranteFormModal({
 
                     {mode === 'create' && userId && !presetUserId && (
                         <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-                            <input type="checkbox" checked={grantAccess} disabled={busy} onChange={(e) => setGrantAccess(e.target.checked)} className="h-4 w-4 rounded accent-violet-600" />
+                            <input type="checkbox" checked={grantAccess} disabled={busy || readOnly} onChange={(e) => setGrantAccess(e.target.checked)} className="h-4 w-4 rounded accent-violet-600" />
                             Conceder acesso à squad ao salvar (papel Membro)
                         </label>
                     )}
@@ -279,8 +281,9 @@ export function IntegranteFormModal({
                         onClick={onClose}
                         className="px-4 py-2 rounded-lg border border-zinc-200 dark:border-white/10 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60"
                     >
-                        Cancelar
+                        {readOnly ? 'Fechar' : 'Cancelar'}
                     </button>
+                    {!readOnly && (
                     <button
                         type="button"
                         disabled={busy || !name.trim() || !email.trim()}
@@ -289,6 +292,7 @@ export function IntegranteFormModal({
                     >
                         {busy ? 'Salvando…' : mode === 'create' ? 'Salvar Integrante' : 'Salvar alterações'}
                     </button>
+                    )}
                 </div>
             </div>
         </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, MoreHorizontal, Pencil, Plus, Search, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Check, ChevronDown, Eye, Pencil, Plus, Search, Trash2, UserCheck, UserX } from 'lucide-react';
 import type { OrgMemberSummary, PersonSummary, SquadMemberAdminSummary, SquadSummary } from './OrgAdminPanel';
 import { IntegranteFormModal, SENIORITY_LABEL } from './IntegranteFormModal';
 import { SquadIntelligence } from './SquadIntelligence';
@@ -29,6 +29,7 @@ interface IntegranteRow {
 type ModalState =
     | { mode: 'create'; presetUserId?: string | null }
     | { mode: 'edit'; person: PersonSummary }
+    | { mode: 'view'; person: PersonSummary }
     | null;
 
 function initials(name: string): string {
@@ -261,8 +262,10 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
         'absolute right-0 top-full z-30 mt-1 min-w-[200px] rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-xl p-1';
     const menuItemClass =
         'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60';
-    const kebabButtonClass =
-        'inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-800 dark:hover:text-zinc-100 disabled:opacity-60';
+    const hoverActionClass =
+        'inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 shadow-sm transition-colors hover:border-violet-600 hover:bg-violet-600 hover:text-white disabled:opacity-60 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200';
+    const hoverDangerClass =
+        'inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200 bg-white text-rose-600 shadow-sm transition-colors hover:border-rose-600 hover:bg-rose-600 hover:text-white disabled:opacity-60 dark:border-white/10 dark:bg-zinc-800 dark:text-rose-300';
     const statChipClass =
         'inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-300';
     const tabButtonClass = (active: boolean) =>
@@ -506,11 +509,10 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                                         .split(',')
                                         .map((stack) => stack.trim())
                                         .filter(Boolean);
-                                    const menuKey = `row:${row.key}`;
                                     return (
                                         <article
                                             key={row.key}
-                                            className="rounded-xl border border-zinc-200 bg-white p-5 space-y-3 dark:border-white/[0.08] dark:bg-zinc-900/90"
+                                            className="group relative rounded-xl border border-zinc-200 bg-white p-5 space-y-3 dark:border-white/[0.08] dark:bg-zinc-900/90"
                                         >
                                             <div className="flex items-start justify-between gap-3">
                                                 <div className="flex min-w-0 items-center gap-3">
@@ -524,86 +526,46 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                                                         </p>
                                                     </div>
                                                 </div>
-                                                <div className="flex shrink-0 items-center gap-1">
+                                                <div className="relative flex shrink-0 items-center">
                                                     {statusBadge && (
                                                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${statusBadge.className}`}>
                                                             {statusBadge.label}
                                                         </span>
                                                     )}
-                                                    <span className="relative inline-block">
-                                                        <button type="button" disabled={busy} aria-label={`Ações de ${row.name}`} className={kebabButtonClass} onClick={() => toggleMenu(menuKey)}>
-                                                            <MoreHorizontal size={15} />
-                                                        </button>
-                                                        {openMenu === menuKey && (
-                                                            <span className={`${menuClass} text-left`} role="menu">
-                                                                {person && (
-                                                                    <button
-                                                                        type="button"
-                                                                        className={menuItemClass}
-                                                                        onClick={() => {
-                                                                            setOpenMenu(null);
-                                                                            setModal({ mode: 'edit', person });
-                                                                        }}
-                                                                    >
-                                                                        <Pencil size={12} /> Editar ficha
-                                                                    </button>
-                                                                )}
-                                                                {!person && row.access && !rowHasPersonElsewhere(row) && (
-                                                                    <button
-                                                                        type="button"
-                                                                        className={menuItemClass}
-                                                                        onClick={() => {
-                                                                            setOpenMenu(null);
-                                                                            setModal({ mode: 'create', presetUserId: row.access?.user_id ?? null });
-                                                                        }}
-                                                                    >
-                                                                        <Plus size={12} /> Cadastrar ficha
-                                                                    </button>
-                                                                )}
-                                                                {person?.user_id && !row.access && (
-                                                                    <button
-                                                                        type="button"
-                                                                        className={menuItemClass}
-                                                                        onClick={() => {
-                                                                            setOpenMenu(null);
-                                                                            grantAccess(person);
-                                                                        }}
-                                                                    >
-                                                                        <UserCheck size={12} /> Dar acesso
-                                                                    </button>
-                                                                )}
-                                                                {row.access && (
-                                                                    <button
-                                                                        type="button"
-                                                                        className={menuItemClass}
-                                                                        onClick={() => {
-                                                                            setOpenMenu(null);
-                                                                            removeAccess(row);
-                                                                        }}
-                                                                    >
-                                                                        <UserX size={12} /> Remover acesso
-                                                                    </button>
-                                                                )}
-                                                                {person && (
-                                                                    <>
-                                                                        <span className="my-1 block border-t border-zinc-200 dark:border-white/10" />
-                                                                        <button
-                                                                            type="button"
-                                                                            className={`${menuItemClass} text-rose-600 dark:text-rose-300`}
-                                                                            onClick={() => {
-                                                                                setOpenMenu(null);
-                                                                                deletePerson(person);
-                                                                            }}
-                                                                        >
-                                                                            <Trash2 size={12} /> Excluir ficha
-                                                                        </button>
-                                                                    </>
-                                                                )}
-                                                            </span>
+                                                    <div className="absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1.5 opacity-100 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 lg:pointer-events-none lg:opacity-0 lg:group-hover:pointer-events-auto lg:group-hover:opacity-100">
+                                                        {person && (
+                                                            <button type="button" disabled={busy} title="Visualizar Perfil" aria-label={`Visualizar perfil de ${row.name}`} className={hoverActionClass} onClick={() => setModal({ mode: 'view', person })}>
+                                                                <Eye size={15} />
+                                                            </button>
                                                         )}
-                                                    </span>
+                                                        {person && (
+                                                            <button type="button" disabled={busy} title="Editar Ficha" aria-label={`Editar ficha de ${row.name}`} className={hoverActionClass} onClick={() => setModal({ mode: 'edit', person })}>
+                                                                <Pencil size={15} />
+                                                            </button>
+                                                        )}
+                                                        {!person && row.access && !rowHasPersonElsewhere(row) && (
+                                                            <button type="button" disabled={busy} title="Cadastrar Ficha" aria-label={`Cadastrar ficha de ${row.name}`} className={hoverActionClass} onClick={() => setModal({ mode: 'create', presetUserId: row.access?.user_id ?? null })}>
+                                                                <Plus size={15} />
+                                                            </button>
+                                                        )}
+                                                        {person?.user_id && !row.access && (
+                                                            <button type="button" disabled={busy} title="Dar Acesso à Squad" aria-label={`Dar acesso de ${row.name} à squad`} className={hoverActionClass} onClick={() => grantAccess(person)}>
+                                                                <UserCheck size={15} />
+                                                            </button>
+                                                        )}
+                                                        {row.access && (
+                                                            <button type="button" disabled={busy} title="Remover Acesso" aria-label={`Remover acesso de ${row.name} à squad`} className={hoverDangerClass} onClick={() => removeAccess(row)}>
+                                                                <UserX size={15} />
+                                                            </button>
+                                                        )}
+                                                        {person && (
+                                                            <button type="button" disabled={busy} title="Excluir Ficha" aria-label={`Excluir ficha de ${row.name}`} className={hoverDangerClass} onClick={() => deletePerson(person)}>
+                                                                <Trash2 size={15} />
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                            </div>
+</div>
 
                                             <p className="text-xs text-zinc-600 dark:text-zinc-300">
                                                 {metaParts.length > 0 ? metaParts.join(' · ') : 'Sem detalhes de senioridade/crachá'}
@@ -655,7 +617,7 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin }: Te
                     squadId={selectedSquad.id}
                     squadName={selectedSquad.name}
                     mode={modal.mode}
-                    initialPerson={modal.mode === 'edit' ? modal.person : null}
+                    initialPerson={modal.mode === 'edit' || modal.mode === 'view' ? modal.person : null}
                     presetUserId={modal.mode === 'create' ? modal.presetUserId ?? null : null}
                     members={orgMembers}
                     linkedUserIds={persons.flatMap((p) => (p.user_id ? [p.user_id] : []))}
