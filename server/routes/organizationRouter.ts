@@ -541,6 +541,11 @@ organizationRouter.delete(
 interface SkillBody {
     name?: string;
     level?: number;
+    kind?: string;
+}
+
+function skillKindFromQuery(value: unknown): 'hard' | 'soft' {
+    return (typeof value === 'string' && value ? value : 'hard') as 'hard' | 'soft';
 }
 
 organizationRouter.get(
@@ -553,6 +558,7 @@ organizationRouter.get(
                 req.organizationId!,
                 String(req.params.personId),
                 req.userId!,
+                skillKindFromQuery(req.query.kind),
             );
             res.json({ skills });
         } catch (err) {
@@ -572,6 +578,7 @@ organizationRouter.post(
                 organizationId: req.organizationId!,
                 personId: String(req.params.personId),
                 actorUserId: req.userId!,
+                kind: skillKindFromQuery(body.kind),
                 name: String(body.name ?? ''),
                 level: Number(body.level),
             });
@@ -594,6 +601,7 @@ organizationRouter.patch(
                 personId: String(req.params.personId),
                 skillId: String(req.params.skillId),
                 actorUserId: req.userId!,
+                kind: skillKindFromQuery(body.kind),
                 name: body.name,
                 level: body.level !== undefined ? Number(body.level) : undefined,
             });
@@ -615,6 +623,7 @@ organizationRouter.delete(
                 String(req.params.personId),
                 String(req.params.skillId),
                 req.userId!,
+                skillKindFromQuery(req.query.kind),
             );
             res.status(204).end();
         } catch (err) {

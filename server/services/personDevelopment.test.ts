@@ -280,3 +280,152 @@ test('perfil fase1: mover a ficha troca o gestor; excluir a ficha apaga as skill
         rejectsWithStatus(404),
     );
 });
+
+// --- Fase 2: Soft Skills -------------------------------------------------------
+
+test('perfil fase2: CRUD de Soft Skills isolado das Hard Skills, com duplicidade por tipo', async () => {
+    const db = await makeTestDb();
+    const { owner, org, person } = await seed(db);
+
+    const comunicacao = await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'soft', name: 'Comunicação', level: 3,
+    }, db);
+    assert.equal(comunicacao.kind, 'soft');
+    assert.equal(comunicacao.level, 3);
+
+    const empatia = await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'soft', name: 'Empatia', level: 2,
+    }, db);
+
+    // Isolamento: cada tipo lista somente os seus registros.
+    assert.deepEqual(
+        (await listPersonSkills(org.id, person.id, owner.id, 'soft', db)).map((s) => s.name),
+        ['Comunicação', 'Empatia'],
+    );
+    assert.deepEqual(await listPersonSkills(org.id, person.id, owner.id, 'hard', db), []);
+
+    // Editar/remover mirando o tipo errado não encontra o registro.
+    await assert.rejects(
+        updatePersonSkill({
+            organizationId: org.id, personId: person.id, skillId: empatia.id,
+            actorUserId: owner.id, kind: 'hard', level: 3,
+        }, db),
+        rejectsWithStatus(404),
+    );
+    await assert.rejects(
+        deletePersonSkill(org.id, person.id, empatia.id, owner.id, 'hard', db),
+        rejectsWithStatus(404),
+    );
+
+    const updated = await updatePersonSkill({
+        organizationId: org.id, personId: person.id, skillId: empatia.id,
+        actorUserId: owner.id, kind: 'soft', level: 3,
+    }, db);
+    assert.equal(updated.level, 3);
+
+    // Duplicidade dentro das Soft Skills (ignorando caixa/espaços): 409.
+    await assert.rejects(
+        createPersonSkill({
+            organizationId: org.id, personId: person.id, actorUserId: owner.id,
+            kind: 'soft', name: ' comunicação ', level: 1,
+        }, db),
+        rejectsWithStatus(409),
+    );
+
+    // O mesmo nome pode existir como Hard Skill e como Soft Skill da pessoa.
+    const liderancaHard = await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'hard', name: 'Liderança', level: 2,
+    }, db);
+    assert.equal(liderancaHard.kind, 'hard');
+    const liderancaSoft = await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'soft', name: 'liderança', level: 1,
+    }, db);
+    assert.equal(liderancaSoft.kind, 'soft');
+    assert.equal((await listPersonSkills(org.id, person.id, owner.id, 'soft', db)).length, 3);
+    assert.equal((await listPersonSkills(org.id, person.id, owner.id, 'hard', db)).length, 1);
+
+    // Tipo inválido é rejeitado.
+    await assert.rejects(
+        createPersonSkill({
+            organizationId: org.id, personId: person.id, actorUserId: owner.id,
+            kind: 'medium' as 'soft', name: 'Teste', level: 1,
+        }, db),
+        rejectsWithStatus(400),
+    );
+    await assert.rejects(
+        listPersonSkills(org.id, person.id, owner.id, 'medium' as 'soft', db),
+        rejectsWithStatus(400),
+    );
+
+    await deletePersonSkill(org.id, person.id, comunicacao.id, owner.id, 'soft', db);
+    assert.deepEqual(
+        (await listPersonSkills(org.id, person.id, owner.id, 'soft', db)).map((s) => s.name),
+        ['Empatia', 'liderança'],
+    );
+    // As Hard Skills permanecem intactas.
+    assert.equal((await listPersonSkills(org.id, person.id, owner.id, 'hard', db)).length, 1);
+});
+
+test('perfil fase2: autorização das Soft Skills segue a mesma regra do perfil', async () => {
+    const db = await makeTestDb();
+    const { owner, leadA, leadB, plain, outsider, org, person } = await seed(db);
+
+    const skill = await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: leadA.id,
+        kind: 'soft', name: 'Trabalho em equipe', level: 2,
+    }, db);
+    assert.equal((await listPersonSkills(org.id, person.id, owner.id, 'soft', db)).length, 1);
+
+    await assert.rejects(listPersonSkills(org.id, person.id, leadB.id, 'soft', db), rejectsWithStatus(403));
+    await assert.rejects(
+        createPersonSkill({
+            organizationId: org.id, personId: person.id, actorUserId: leadB.id,
+            kind: 'soft', name: 'Foco', level: 1,
+        }, db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(
+        updatePersonSkill({
+            organizationId: org.id, personId: person.id, skillId: skill.id,
+            actorUserId: leadB.id, kind: 'soft', level: 3,
+        }, db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(
+        deletePersonSkill(org.id, person.id, skill.id, leadB.id, 'soft', db),
+        rejectsWithStatus(403),
+    );
+    await assert.rejects(listPersonSkills(org.id, person.id, plain.id, 'soft', db), rejectsWithStatus(403));
+    await assert.rejects(listPersonSkills(org.id, person.id, outsider.id, 'soft', db), rejectsWithStatus(403));
+});
+
+test('perfil fase2: excluir a ficha apaga também as Soft Skills', async () => {
+    const db = await makeTestDb();
+    const { owner, org, squadA, person } = await seed(db);
+
+    await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'soft', name: 'Resiliência', level: 2,
+    }, db);
+    await createPersonSkill({
+        organizationId: org.id, personId: person.id, actorUserId: owner.id,
+        kind: 'hard', name: 'SQL', level: 2,
+    }, db);
+
+    await deletePerson({
+        organizationId: org.id,
+        squadId: squadA.id,
+        actorUserId: owner.id,
+        personId: person.id,
+    }, db);
+    const remaining = await queryOne<{ c: number }>(
+        'SELECT count(*)::int AS c FROM person_skills WHERE person_id = $1',
+        [person.id],
+        db,
+    );
+    assert.equal(remaining?.c, 0);
+});

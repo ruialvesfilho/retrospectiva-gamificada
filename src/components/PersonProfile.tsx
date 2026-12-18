@@ -14,6 +14,27 @@ interface PersonSkill {
     updated_at: string;
 }
 
+type SkillKind = 'hard' | 'soft';
+
+const SKILL_KINDS: Record<SkillKind, { tabLabel: string; heading: string; manageLabel: string; newLabel: string; placeholder: string; emptyText: string }> = {
+    hard: {
+        tabLabel: 'Hard Skills',
+        heading: 'Competências Técnicas',
+        manageLabel: 'Gerenciar Skills',
+        newLabel: 'Nova competência técnica',
+        placeholder: 'Ex.: Kubernetes',
+        emptyText: 'Nenhuma competência técnica cadastrada ainda. Use “Gerenciar Skills” para adicionar a primeira.',
+    },
+    soft: {
+        tabLabel: 'Soft Skills',
+        heading: 'Competências Comportamentais',
+        manageLabel: 'Gerenciar Soft Skills',
+        newLabel: 'Nova competência comportamental',
+        placeholder: 'Ex.: Comunicação',
+        emptyText: 'Nenhuma competência comportamental cadastrada ainda. Use “Gerenciar Soft Skills” para adicionar a primeira.',
+    },
+};
+
 interface PersonProfileProps {
     token: string;
     organizationId: string;
@@ -63,7 +84,14 @@ const iconButtonClass =
     'inline-flex h-7 w-7 items-center justify-center rounded-full border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-60';
 
 export function PersonProfile({ token, organizationId, person, squadName, onBack }: PersonProfileProps) {
-    const [skills, setSkills] = useState<PersonSkill[]>([]);
+    const [activeKind, setActiveKind] = useState<SkillKind>('hard');
+    const [skillsByKind, setSkillsByKind] = useState<Record<SkillKind, PersonSkill[]>>({ hard: [], soft: [] });
+    const skills = skillsByKind[activeKind];
+    const meta = SKILL_KINDS[activeKind];
+
+    const updateSkills = useCallback((kind: SkillKind, updater: (prev: PersonSkill[]) => PersonSkill[]) => {
+        setSkillsByKind((prev) => ({ ...prev, [kind]: updater(prev[kind]) }));
+    }, []);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -93,8 +121,11 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
         setLoading(true);
         setError(null);
         try {
-            const data = (await request(`/api/organizations/${organizationId}/persons/${person.id}/skills`)) as { skills: PersonSkill[] };
-            setSkills(data.skills ?? []);
+            const [hardData, softData] = (await Promise.all([
+                request(`/api/organizations/${organizationId}/persons/${person.id}/skills?kind=hard`),
+                request(`/api/organizations/${organizationId}/persons/${person.id}/skills?kind=soft`),
+            ])) as [{ skills: PersonSkill[] }, { skills: PersonSkill[] }];
+            setSkillsByKind({ hard: hardData.skills ?? [], soft: softData.skills ?? [] });
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Não foi possível carregar as competências.');
         } finally {
@@ -122,9 +153,9 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
         await runManageAction(async () => {
             const data = (await request(`/api/organizations/${organizationId}/persons/${person.id}/skills`, {
                 method: 'POST',
-                body: JSON.stringify({ name: newName, level: Number(newLevel) }),
+                body: JSON.stringify({ name: newName, level: Number(newLevel), kind: activeKind }),
             })) as { skill: PersonSkill };
-            setSkills((prev) => [...prev, data.skill].sort((a, b) => a.name.localeCompare(b.name)));
+            updateSkills(activeKind, (prev) => [...prev, data.skill].sort((a, b) => a.name.localeCompare(b.name)));
             setNewName('');
             setNewLevel('1');
             setNotice(`Competência "${data.skill.name}" adicionada.`);
@@ -135,9 +166,9 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
         await runManageAction(async () => {
             const data = (await request(`/api/organizations/${organizationId}/persons/${person.id}/skills/${skill.id}`, {
                 method: 'PATCH',
-                body: JSON.stringify({ name: editName, level: Number(editLevel) }),
+                body: JSON.stringify({ name: editName, level: Number(editLevel), kind: skill.kind }),
             })) as { skill: PersonSkill };
-            setSkills((prev) =>
+            updateSkills(skill.kind as SkillKind, (prev) =>
                 prev.map((s) => (s.id === skill.id ? data.skill : s)).sort((a, b) => a.name.localeCompare(b.name)),
             );
             setEditingId(null);
@@ -148,8 +179,8 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
     async function removeSkill(skill: PersonSkill) {
         if (!window.confirm(`Remover a competência "${skill.name}" de ${person.name}?`)) return;
         await runManageAction(async () => {
-            await request(`/api/organizations/${organizationId}/persons/${person.id}/skills/${skill.id}`, { method: 'DELETE' });
-            setSkills((prev) => prev.filter((s) => s.id !== skill.id));
+            await request(`/api/organizations/${organizationId}/persons/${person.id}/skills/${skill.id}?kind=${skill.kind}`, { method: 'DELETE' });
+            updateSkills(skill.kind as SkillKind, (prev) => prev.filter((s) => s.id !== skill.id));
             setNotice(`Competência "${skill.name}" removida.`);
         }, 'Não foi possível remover a competência.');
     }
@@ -168,7 +199,7 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
     const statusBadge = STATUS_BADGE[person.status] ?? STATUS_BADGE.active;
     const seniorityLabel = person.seniority ? (SENIORITY_LABEL[person.seniority] ?? person.seniority) : null;
 
-    const futureTabs = ['Soft Skills', 'Pontos +/−', '1:1s', 'Eventos', 'PDI', 'Visão Geral'];
+    const futureTabs = ['Pontos +/−', '1:1s', 'Eventos', 'PDI', 'Visão Geral'];
 
     return (
         <section className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-zinc-900/90 p-5">
@@ -212,9 +243,27 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
             </div>
 
             <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 border-b border-zinc-200 dark:border-white/10" role="tablist" aria-label="Sessões do perfil">
-                <span className="-mb-px border-b-2 border-violet-600 px-1 pb-2 text-xs font-bold text-violet-600 dark:text-violet-300" role="tab" aria-selected="true">
-                    Hard Skills <span className="font-semibold text-zinc-400">({skills.length})</span>
-                </span>
+                {(['hard', 'soft'] as SkillKind[]).map((kind) => {
+                    const active = kind === activeKind;
+                    return (
+                        <button
+                            key={kind}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => {
+                                setActiveKind(kind);
+                                setNotice(null);
+                                setError(null);
+                            }}
+                            className={active
+                                ? '-mb-px border-b-2 border-violet-600 px-1 pb-2 text-xs font-bold text-violet-600 dark:text-violet-300'
+                                : 'cursor-pointer px-1 pb-2 text-xs font-bold text-zinc-500 hover:text-violet-600 dark:text-zinc-400 dark:hover:text-violet-300'}
+                        >
+                            {SKILL_KINDS[kind].tabLabel} <span className="font-semibold text-zinc-400">({skillsByKind[kind].length})</span>
+                        </button>
+                    );
+                })}
                 {futureTabs.map((label) => (
                     <button
                         key={label}
@@ -242,7 +291,7 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-50">Competências Técnicas</h2>
+                    <h2 className="text-sm font-bold text-zinc-900 dark:text-zinc-50">{meta.heading}</h2>
                     <button
                         type="button"
                         disabled={loading || busy}
@@ -253,7 +302,7 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
                             setManageOpen(true);
                         }}
                     >
-                        <SlidersHorizontal size={14} /> Gerenciar Skills
+                        <SlidersHorizontal size={14} /> {meta.manageLabel}
                     </button>
                 </div>
 
@@ -261,7 +310,7 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
                     <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">Carregando competências…</p>
                 ) : skills.length === 0 ? (
                     <div className="mt-4 rounded-lg border border-dashed border-zinc-300 dark:border-white/15 px-3 py-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                        Nenhuma competência técnica cadastrada ainda. Use “Gerenciar Skills” para adicionar a primeira.
+                        {meta.emptyText}
                     </div>
                 ) : (
                     <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -278,11 +327,11 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
             </div>
 
             {manageOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Gerenciar Skills">
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={meta.manageLabel}>
                     <button type="button" aria-label="Fechar" className="absolute inset-0 cursor-default bg-black/60 backdrop-blur-sm" onClick={() => !busy && setManageOpen(false)} />
                     <div className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-zinc-900">
                         <div className="flex items-center justify-between border-b border-zinc-200 px-6 py-4 dark:border-white/10">
-                            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Gerenciar Skills</h3>
+                            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{meta.manageLabel}</h3>
                             <button
                                 type="button"
                                 disabled={busy}
@@ -303,8 +352,8 @@ export function PersonProfile({ token, organizationId, person, squadName, onBack
 
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_170px_auto] sm:items-end">
                                 <div>
-                                    <label className={labelClass} htmlFor="nova-competencia">Nova competência técnica</label>
-                                    <input id="nova-competencia" value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} placeholder="Ex.: Kubernetes" className={inputClass} />
+                                    <label className={labelClass} htmlFor="nova-competencia">{meta.newLabel}</label>
+                                    <input id="nova-competencia" value={newName} disabled={busy} onChange={(e) => setNewName(e.target.value)} placeholder={meta.placeholder} className={inputClass} />
                                 </div>
                                 <div>
                                     <label className={labelClass} htmlFor="novo-nivel">Nível</label>
