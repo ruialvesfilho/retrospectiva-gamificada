@@ -44,6 +44,7 @@ export interface SquadMemberAdminSummary {
     squad_role: string;
     job_title: string | null;
     seniority: string | null;
+    primary_stack?: string | null;
     person_squad_id?: string | null;
     person_squad_name?: string | null;
 }
@@ -909,8 +910,8 @@ export function OrgAdminPanel({
                                                                 setPeopleFilter('all');
                                                             }}
                                                             className={`block w-full rounded-lg border px-3 py-2 text-left ${isSelected
-                                                                    ? 'border-violet-500/50 bg-violet-500/10'
-                                                                    : 'border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/70 hover:border-zinc-300 dark:hover:border-white/20'
+                                                                ? 'border-violet-500/50 bg-violet-500/10'
+                                                                : 'border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/70 hover:border-zinc-300 dark:hover:border-white/20'
                                                                 }`}
                                                         >
                                                             <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-50">
@@ -949,8 +950,8 @@ export function OrgAdminPanel({
                                                     type="button"
                                                     onClick={() => setSelectedSquadId(squad.id)}
                                                     className={`block w-full rounded-lg border px-3 py-2 text-left text-xs font-semibold ${squad.id === selectedSquadId
-                                                            ? 'border-violet-500/50 bg-violet-500/10 text-zinc-900 dark:text-zinc-50'
-                                                            : 'border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/70 text-zinc-800 dark:text-zinc-100'
+                                                        ? 'border-violet-500/50 bg-violet-500/10 text-zinc-900 dark:text-zinc-50'
+                                                        : 'border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900/70 text-zinc-800 dark:text-zinc-100'
                                                         }`}
                                                 >
                                                     {squad.name}
@@ -977,8 +978,8 @@ export function OrgAdminPanel({
                                                 type="button"
                                                 onClick={() => setSelectedSquadId(squad.id)}
                                                 className={`block w-full rounded-lg border border-dashed border-zinc-200 dark:border-white/10 px-3 py-1.5 text-left text-xs ${squad.id === selectedSquadId
-                                                        ? 'text-zinc-900 dark:text-zinc-50'
-                                                        : 'text-zinc-500 dark:text-zinc-400'
+                                                    ? 'text-zinc-900 dark:text-zinc-50'
+                                                    : 'text-zinc-500 dark:text-zinc-400'
                                                     }`}
                                             >
                                                 {squad.name} <span className="text-zinc-400">(arquivada)</span>
@@ -1139,8 +1140,8 @@ export function OrgAdminPanel({
                                                         aria-pressed={peopleFilter === value}
                                                         onClick={() => setPeopleFilter(value)}
                                                         className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${peopleFilter === value
-                                                                ? 'border-violet-600 bg-violet-600 text-white'
-                                                                : 'border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                                                            ? 'border-violet-600 bg-violet-600 text-white'
+                                                            : 'border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
                                                             }`}
                                                     >
                                                         {label}
