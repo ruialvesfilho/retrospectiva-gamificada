@@ -17,4 +17,4 @@
 
 - [x] 4.1 `npm run lint` limpo, suíte completa verde (inclui a extensão da suíte do perfil) e `npm run build` OK
 - [x] 4.2 Regressão manual no dev: CRUD nas duas sessões com contadores independentes, Hard Skills intactas ao gerir Soft Skills, duplicidade dentro da sessão rejeitada no modal, abas futuras seguem "em breve", voltar preservando o contexto da Gestão de Times
-- [ ] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando o delta de `person-development`
+- [x] 4.3 Deploy somente mediante autorização separada do usuário; após deploy validado, arquivar a change sincronizando o delta de `person-development`
