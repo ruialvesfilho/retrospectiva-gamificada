@@ -10,4 +10,4 @@
 
 - [x] 2.1 Gates: `npm run lint`, suíte completa verde (endpoint intocado) e `npm run build`
 - [x] 2.2 Regressão no dev: squad com missão — editar pelo lápis (hover e teclado), salvar atualiza a faixa na hora e o mesmo texto aparece na Organização, cancelar não persiste, salvar vazio limpa (faixa volta ao neutro); squad sem missão — definir a missão pela faixa; trocar de squad com edição aberta descarta o rascunho; dark mode e viewport estreito
-- [ ] 2.3 Deploy somente após autorização separada; marcar esta tarefa ao concluir e arquivar a change sincronizando o delta de `team-management`
+- [x] 2.3 Deploy somente após autorização separada; marcar esta tarefa ao concluir e arquivar a change sincronizando o delta de `team-management`
