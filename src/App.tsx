@@ -557,6 +557,7 @@ export default function App() {
                   organizationId={organizationId}
                   squads={squads}
                   isOrgAdmin={isOrgAdmin}
+                  onContextChanged={() => setContextVersion((v) => v + 1)}
                   onViewPerson={(person, squadName) => setViewingPerson({ person, squadName })}
                 />
               </div>

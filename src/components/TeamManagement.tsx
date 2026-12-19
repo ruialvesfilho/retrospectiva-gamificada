@@ -16,6 +16,7 @@ interface TeamManagementProps {
     squads: SquadSummary[];
     isOrgAdmin: boolean;
     onViewPerson?: (person: PersonSummary, squadName: string) => void;
+    onContextChanged?: () => void;
 }
 
 interface IntegranteRow {
@@ -46,7 +47,7 @@ function formatDateBr(iso: string | null): string | null {
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 }
 
-export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onViewPerson }: TeamManagementProps) {
+export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onViewPerson, onContextChanged }: TeamManagementProps) {
     const managedSquads = useMemo(
         () => squads.filter((s) => s.status !== 'archived' && (isOrgAdmin || s.my_role === 'lead')),
         [squads, isOrgAdmin],
@@ -64,8 +65,24 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onVi
     const [peopleSearch, setPeopleSearch] = useState('');
     const [peopleFilter, setPeopleFilter] = useState<'all' | 'leaders' | 'unlinked' | 'noaccess'>('all');
     const [openMenu, setOpenMenu] = useState<string | null>(null);
+    const [editingMission, setEditingMission] = useState(false);
+    const [missionDraft, setMissionDraft] = useState('');
+    const [missionError, setMissionError] = useState<string | null>(null);
+    const [missionOverride, setMissionOverride] = useState<{ squadId: string; mission: string | null } | null>(null);
 
     const selectedSquad = managedSquads.find((s) => s.id === selectedSquadId) ?? null;
+    const displayMission: string | null =
+        missionOverride && selectedSquad && missionOverride.squadId === selectedSquad.id
+            ? missionOverride.mission
+            : selectedSquad?.mission ?? null;
+
+    // Trocar de squad descarta qualquer rascunho de missão em edição.
+    useEffect(() => {
+        setEditingMission(false);
+        setMissionDraft('');
+        setMissionError(null);
+        setMissionOverride(null);
+    }, [selectedSquadId]);
 
     useEffect(() => {
         if (!managedSquads.some((s) => s.id === selectedSquadId)) {
@@ -90,6 +107,40 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onVi
         },
         [token],
     );
+
+    const startEditMission = () => {
+        if (!selectedSquad) return;
+        setMissionDraft(displayMission ?? '');
+        setMissionError(null);
+        setEditingMission(true);
+    };
+
+    const cancelEditMission = () => {
+        setEditingMission(false);
+        setMissionError(null);
+        setMissionDraft('');
+    };
+
+    const saveMission = async () => {
+        if (!selectedSquad) return;
+        const mission = missionDraft.trim() || null;
+        setBusy(true);
+        setMissionError(null);
+        try {
+            await request(`/api/organizations/${organizationId}/squads/${selectedSquad.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ mission }),
+            });
+            setMissionOverride({ squadId: selectedSquad.id, mission });
+            setEditingMission(false);
+            setMissionDraft('');
+            onContextChanged?.();
+        } catch (err) {
+            setMissionError(err instanceof Error ? err.message : 'Não foi possível salvar a missão.');
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const load = useCallback(async () => {
         if (!selectedSquadId) return;
@@ -363,29 +414,77 @@ export function TeamManagement({ token, organizationId, squads, isOrgAdmin, onVi
 
             {/* Missão da squad em destaque */}
             <div
-                className={`mx-5 mb-3 flex items-start gap-3 rounded-xl border px-4 py-3 ${selectedSquad?.mission
+                className={`group mx-5 mb-3 flex items-start gap-3 rounded-xl border px-4 py-3 ${displayMission
                     ? 'border-violet-500/20 bg-violet-500/[0.05]'
                     : 'border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-950/60'}`}
             >
                 <span
                     aria-hidden="true"
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${selectedSquad?.mission
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${displayMission
                         ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                         : 'bg-zinc-500/10 text-zinc-400 dark:text-zinc-500'}`}
                 >
                     <Compass size={16} />
                 </span>
-                <div className="min-w-0">
-                    <p className={`text-[10px] font-bold uppercase tracking-wide ${selectedSquad?.mission ? 'text-violet-600 dark:text-violet-300' : 'text-zinc-400 dark:text-zinc-500'}`}>
+                <div className="min-w-0 flex-1">
+                    <p className={`text-[10px] font-bold uppercase tracking-wide ${displayMission ? 'text-violet-600 dark:text-violet-300' : 'text-zinc-400 dark:text-zinc-500'}`}>
                         Missão da squad
                     </p>
-                    <p className={selectedSquad?.mission
-                        ? 'mt-0.5 max-w-3xl text-sm font-medium text-zinc-800 dark:text-zinc-100'
-                        : 'mt-0.5 text-sm text-zinc-500 dark:text-zinc-400'}
-                    >
-                        {selectedSquad?.mission || 'Missão não definida — defina em Organização → Squads.'}
-                    </p>
+                    {editingMission ? (
+                        <div className="mt-1.5">
+                            <textarea
+                                aria-label="Missão da squad"
+                                autoFocus
+                                rows={2}
+                                value={missionDraft}
+                                onChange={(e) => setMissionDraft(e.target.value)}
+                                placeholder="Descreva a missão da squad…"
+                                className={`${inputClass} resize-y text-sm`}
+                            />
+                            {missionError && (
+                                <p role="alert" className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-300">
+                                    {missionError}
+                                </p>
+                            )}
+                            <div className="mt-2 flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={saveMission}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500 disabled:opacity-60"
+                                >
+                                    <Check size={13} /> {busy ? 'Salvando…' : 'Salvar'}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={cancelEditMission}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 disabled:opacity-60 dark:border-white/15 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                                >
+                                    Cancelar
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <p className={displayMission
+                            ? 'mt-0.5 max-w-3xl text-sm font-medium text-zinc-800 dark:text-zinc-100'
+                            : 'mt-0.5 text-sm text-zinc-500 dark:text-zinc-400'}
+                        >
+                            {displayMission || 'Missão não definida — defina em Organização → Squads.'}
+                        </p>
+                    )}
                 </div>
+                {selectedSquad && !editingMission && (
+                    <button
+                        type="button"
+                        title="Editar missão"
+                        aria-label="Editar missão da squad"
+                        onClick={startEditMission}
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-500 shadow-sm transition-opacity duration-150 hover:text-violet-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-violet-300 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                    >
+                        <Pencil size={13} />
+                    </button>
+                )}
             </div>
 
             {/* Indicadores da squad (aba Integrantes) */}
